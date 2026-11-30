@@ -268,6 +268,34 @@ struct ApplicationButtonBindingTests {
         #expect(validated.count > 0)
     }
 
+    @Test func appOverrideCarriesMouseActionAndDistance() {
+        let (settings, defaults, name) = makeSettings(frontmostBundleIdentifier: { "com.example.target" })
+        defer { defaults.removePersistentDomain(forName: name) }
+        let appID = settings.addCustomApplicationProfile(CustomApplicationProfile(
+            displayName: "Target",
+            bundleIdentifier: "com.example.target",
+            applicationPath: "",
+            buttonBindings: []
+        ))
+
+        let result = settings.setApplicationButtonOverride(
+            ConfiguredButtonAction(action: .mouseMoveUp, shortcut: nil, mouseMoveDistance: 24),
+            applicationProfileID: appID,
+            button: .up,
+            trigger: .singleClick
+        )
+        #expect(result == .wrote)
+
+        let resolved = settings.configuredAction(
+            for: .up,
+            trigger: .singleClick,
+            profileID: nil,
+            applicationBundleIdentifier: "com.example.target"
+        )
+        #expect(resolved.action == .mouseMoveUp)
+        #expect(resolved.resolvedMouseMoveDistance == 24)
+    }
+
     private func makeSettingsWithDecodedProfile(_ json: String) -> (AppSettings, UserDefaults, String) {
         let name = "SayAll.ApplicationButtons.Decoded.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!

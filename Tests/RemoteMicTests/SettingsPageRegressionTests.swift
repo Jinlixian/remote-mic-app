@@ -368,7 +368,8 @@ struct SettingsPageRegressionTests {
         #expect(packageSource.contains("SAYALL_SIRI_PROFILE_ACTION_STYLE"))
         #expect(settingsSource.contains("private func hardwareMappingPage<HardwareCanvas: View>"))
         #expect(settingsSource.components(separatedBy: "hardwareMappingPage").count >= 4)
-        #expect(settingsSource.components(separatedBy: "mappingEditorPanel(target)").count == 2)
+        // 两块硬件按键页 + APP 按键二级页共用同一个官方编辑面板。
+        #expect(settingsSource.components(separatedBy: "mappingEditorPanel(target)").count == 3)
         #expect(packageSource.contains("SAYALL_SIRI_REMOTE_ENABLED"))
         #expect(packageSource.contains("SAYALL_SIRI_REMOTE_PACKAGE_PATH"))
     }

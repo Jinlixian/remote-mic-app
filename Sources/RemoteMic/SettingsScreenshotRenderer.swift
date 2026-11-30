@@ -116,6 +116,15 @@ enum SettingsScreenshotRenderer {
         let opensApplicationButtonEditor = ProcessInfo.processInfo.environment[
             "REMOTE_MIC_SETTINGS_SCREENSHOT_APPLICATION_BUTTON_EDITOR"
         ] == "1"
+        let showsApplicationMouseAction = ProcessInfo.processInfo.environment[
+            "REMOTE_MIC_SETTINGS_SCREENSHOT_APPLICATION_MOUSE"
+        ] == "1"
+        let applicationButton = ProcessInfo.processInfo.environment[
+            "REMOTE_MIC_SETTINGS_SCREENSHOT_APPLICATION_BUTTON"
+        ].flatMap(RemoteButton.init(rawValue:)) ?? .ok
+        let showsApplicationShortcut = ProcessInfo.processInfo.environment[
+            "REMOTE_MIC_SETTINGS_SCREENSHOT_APPLICATION_SHORTCUT"
+        ] == "1"
         let showsApplicationButtonClearConfirmation = ProcessInfo.processInfo.environment[
             "REMOTE_MIC_SETTINGS_SCREENSHOT_APPLICATION_BUTTON_CLEAR"
         ] == "1"
@@ -212,7 +221,30 @@ enum SettingsScreenshotRenderer {
                 _ = settings.setApplicationButtonOverride(
                     ConfiguredButtonAction(action: .commandCopy, shortcut: nil),
                     applicationProfileID: finderID,
-                    button: .ok,
+                    button: applicationButton,
+                    trigger: .singleClick
+                )
+            }
+            if showsApplicationButtons, showsApplicationMouseAction {
+                _ = settings.setApplicationButtonOverride(
+                    ConfiguredButtonAction(
+                        action: .mouseMoveUp,
+                        shortcut: nil,
+                        mouseMoveDistance: 28
+                    ),
+                    applicationProfileID: finderID,
+                    button: applicationButton,
+                    trigger: .singleClick
+                )
+            }
+            if showsApplicationButtons, showsApplicationShortcut {
+                _ = settings.setApplicationButtonOverride(
+                    ConfiguredButtonAction(
+                        action: .customShortcut,
+                        shortcut: KeyboardShortcutPreset.spotlight.shortcut
+                    ),
+                    applicationProfileID: finderID,
+                    button: applicationButton,
                     trigger: .singleClick
                 )
             }
@@ -526,7 +558,8 @@ enum SettingsScreenshotRenderer {
                 initialMappingVoiceSettingsPresented: section == .mapping && opensVoiceSettings,
                 initialApplicationButtonSettingsProfileID: showsApplicationButtons
                     ? settings.customApplicationProfiles.last?.id : nil,
-                initialApplicationButtonEditingButton: opensApplicationButtonEditor ? .ok : nil,
+                initialApplicationButtonEditingButton: opensApplicationButtonEditor
+                    ? applicationButton : nil,
                 initialApplicationButtonClearConfirmationPresented: showsApplicationButtonClearConfirmation,
                 initialConfigurationDropTargeted: showsConfigurationDropTarget && section == .about,
                 supplementalSettings: supplementalSettings,
@@ -581,7 +614,8 @@ enum SettingsScreenshotRenderer {
                 initialMappingVoiceSettingsPresented: section == .mapping && opensVoiceSettings,
                 initialApplicationButtonSettingsProfileID: showsApplicationButtons
                     ? settings.customApplicationProfiles.last?.id : nil,
-                initialApplicationButtonEditingButton: opensApplicationButtonEditor ? .ok : nil,
+                initialApplicationButtonEditingButton: opensApplicationButtonEditor
+                    ? applicationButton : nil,
                 initialApplicationButtonClearConfirmationPresented: showsApplicationButtonClearConfirmation,
                 initialConfigurationDropTargeted: showsConfigurationDropTarget && section == .about,
                 supplementalSettings: supplementalSettings,

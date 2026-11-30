@@ -33,9 +33,25 @@ struct ButtonMappingProfileCreation: Identifiable {
 
 struct ButtonMappingSaveTarget: Equatable {
     let profileID: UUID?
+    /// 非空表示这次保存落在某个 APP 的逐项覆盖上；nil 落在基础映射或键位方案。
+    let applicationProfileID: UUID?
     let deviceID: UUID?
     let button: RemoteButton
     let trigger: ButtonTrigger?
+
+    init(
+        profileID: UUID?,
+        applicationProfileID: UUID? = nil,
+        deviceID: UUID?,
+        button: RemoteButton,
+        trigger: ButtonTrigger?
+    ) {
+        self.profileID = profileID
+        self.applicationProfileID = applicationProfileID
+        self.deviceID = deviceID
+        self.button = button
+        self.trigger = trigger
+    }
 }
 
 struct ButtonMappingSaveState {
