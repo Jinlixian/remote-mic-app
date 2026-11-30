@@ -137,23 +137,43 @@ struct OnboardingFlowTests {
         #expect(!english.contains("\"onboarding.web_remote.preparing\" = \"Generating a QR code\";"))
     }
 
-    @Test func siriRemoteRequiresBothBuildSupportAndInstallerReceipt() {
+    @Test func siriRemoteSourceRequiresBuildSupportOnly() {
         #expect(OnboardingBuildCapabilities.isSiriRemotePackageInstalled { path in
             path == "/var/db/receipts/com.hd838a.RemoteMic.siri-remote.plist"
         })
         #expect(!OnboardingBuildCapabilities.isSiriRemotePackageInstalled { _ in false })
-        #expect(!OnboardingBuildCapabilities.availableControlSources(
-            siriRemotePackageInstalled: false
-        ).contains(.siriRemote))
         #if SAYALL_SIRI_REMOTE_ENABLED
-        #expect(OnboardingBuildCapabilities.availableControlSources(
-            siriRemotePackageInstalled: true
-        ).contains(.siriRemote))
+        // 组件未安装时来源仍必须可见；安装入口在语音测试页按需出现。
+        #expect(OnboardingBuildCapabilities.availableControlSources.contains(.siriRemote))
         #else
-        #expect(!OnboardingBuildCapabilities.availableControlSources(
-            siriRemotePackageInstalled: true
-        ).contains(.siriRemote))
+        #expect(!OnboardingBuildCapabilities.availableControlSources.contains(.siriRemote))
         #endif
+    }
+
+    /// App 内安装（SMJobBless）只写 helper 与 LaunchDaemon，不写 Installer 收据。
+    /// 组件安装状态必须接受这两种来源；来源是否显示由构建能力决定。
+    @Test func siriRemoteComponentAvailableWithoutInstallerReceipt() {
+        #expect(OnboardingBuildCapabilities.isSiriRemoteComponentAvailable(
+            receiptExists: { _ in false },
+            helperExists: { $0 == "/Library/PrivilegedHelperTools/com.hd838a.SayAll.AppleRemoteHCIService" },
+            launchDaemonExists: { $0 == "/Library/LaunchDaemons/com.hd838a.SayAll.AppleRemoteHCIService.plist" }
+        ))
+        #expect(OnboardingBuildCapabilities.isSiriRemoteComponentAvailable(
+            receiptExists: { $0 == OnboardingBuildCapabilities.siriRemoteReceiptPath },
+            helperExists: { _ in false },
+            launchDaemonExists: { _ in false }
+        ))
+        // 半装状态不能当成可用，否则用户会被引到一个跑不起来的来源。
+        #expect(!OnboardingBuildCapabilities.isSiriRemoteComponentAvailable(
+            receiptExists: { _ in false },
+            helperExists: { _ in true },
+            launchDaemonExists: { _ in false }
+        ))
+        #expect(!OnboardingBuildCapabilities.isSiriRemoteComponentAvailable(
+            receiptExists: { _ in false },
+            helperExists: { _ in false },
+            launchDaemonExists: { _ in true }
+        ))
     }
 
     @Test @MainActor func siriRemoteTrialPreservesEntryStateAndMembershipAccessAcrossResume() throws {
@@ -188,11 +208,29 @@ struct OnboardingFlowTests {
         #expect(fixture.probe.actions["control-source.chromecast_remote"] == nil)
     }
 
-    @Test @MainActor func missingSiriRemotePackageRemovesCardsAndRepairsSavedSelection() throws {
+    #if SAYALL_SIRI_REMOTE_ENABLED
+    /// PKG 未勾选可选组件时，控制设备页仍必须显示两代苹果遥控器；
+    /// 组件安装入口由后续语音测试页按需提供。
+    @Test @MainActor func siriRemoteWithoutInstalledComponentKeepsSourceVisible() throws {
+        let fixture = try OnboardingOffscreenFixture(
+            step: .remoteAvailability,
+            controlSource: .siriRemote,
+            siriRemoteComponentInstalled: false
+        )
+        defer { fixture.close() }
+        #expect(fixture.settings.onboardingStep == .remoteAvailability)
+        #expect(fixture.settings.onboardingControlSource == .siriRemote)
+        #expect(!fixture.settings.siriRemoteEnabled)
+        for generation in OnboardingAppleRemoteGeneration.allCases {
+            #expect(fixture.probe.actions["control-source.siri_remote.\(generation.rawValue)"] != nil)
+        }
+    }
+    #else
+    /// 公开构建不包含苹果遥控器实现，来源和卡片都必须隐藏。
+    @Test @MainActor func publicBuildRemovesSiriRemoteCardsAndRepairsSavedSelection() throws {
         let fixture = try OnboardingOffscreenFixture(
             step: .remote,
-            controlSource: .siriRemote,
-            siriRemotePackageInstalled: false
+            controlSource: .siriRemote
         )
         defer { fixture.close() }
         #expect(fixture.settings.onboardingStep == .remoteAvailability)
@@ -202,6 +240,7 @@ struct OnboardingFlowTests {
             #expect(fixture.probe.actions["control-source.siri_remote.\(generation.rawValue)"] == nil)
         }
     }
+    #endif
 
     @Test @MainActor func completingProductionViewKeepsSiriRemoteSupportWithoutMembership() throws {
         for initiallyEnabled in [false, true] {
@@ -278,8 +317,7 @@ struct OnboardingFlowTests {
                 .vokie: .available,
                 .other: .unknown,
             ],
-            interactionProbe: probe,
-            siriRemotePackageInstalledOverride: true
+            interactionProbe: probe
         )
         .environmentObject(localization)
         .frame(width: 1020, height: 772)
@@ -897,6 +935,65 @@ struct OnboardingFlowTests {
         ))
     }
 
+    @Test func hidBusyWarningOnlyShowsForExclusiveAccessWhileWaitingForXiaomiButtons() {
+        func warning(
+            step: OnboardingStep = .remote,
+            source: OnboardingControlSource = .xiaomiRemote,
+            buttonObserved: Bool = false,
+            statusKey: String
+        ) -> OnboardingHIDBusyWarning? {
+            OnboardingHIDBusyPolicy.warning(
+                step: step,
+                source: source,
+                buttonObserved: buttonObserved,
+                hidStatusKey: statusKey
+            )
+        }
+
+        #expect(warning(
+            statusKey: "button_mapping.error.exclusive_access.karabiner"
+        ) == .karabiner)
+        #expect(warning(
+            statusKey: "button_mapping.error.exclusive_access"
+        ) == .otherInputTool)
+        #expect(OnboardingHIDBusyWarning.karabiner.titleKey
+            == "onboarding.remote.hid_busy.title")
+        #expect(OnboardingHIDBusyWarning.karabiner.detailKey
+            == "onboarding.remote.hid_busy.karabiner_detail")
+        #expect(OnboardingHIDBusyWarning.otherInputTool.detailKey
+            == "onboarding.remote.hid_busy.detail")
+
+        // 只有真的打开失败才提示；等待设备、已连接和权限类状态都不能归因为占用。
+        #expect(warning(statusKey: "button_mapping.status.waiting_for_device") == nil)
+        #expect(warning(statusKey: "button_mapping.status.connected") == nil)
+        #expect(warning(statusKey: "button_mapping.permission.input_monitoring_required") == nil)
+        #expect(warning(statusKey: "") == nil)
+
+        // 普通按键已经收到、或不在遥控器页时，这条提示没有意义。
+        #expect(warning(
+            buttonObserved: true,
+            statusKey: "button_mapping.error.exclusive_access.karabiner"
+        ) == nil)
+        #expect(warning(
+            step: .controls,
+            statusKey: "button_mapping.error.exclusive_access.karabiner"
+        ) == nil)
+
+        // Siri Remote、Chromecast 和手机路径不经过小米 HID 监视器。
+        for source in [
+            OnboardingControlSource.siriRemote,
+            .chromecastRemote,
+            .appleCompanion,
+            .webRemote,
+            .unselected,
+        ] {
+            #expect(warning(
+                source: source,
+                statusKey: "button_mapping.error.exclusive_access.karabiner"
+            ) == nil)
+        }
+    }
+
     @Test func everyControlMethodRequiresAllThreePermissions() {
         var capabilities = OnboardingCapabilities(
             bluetoothGranted: true,
@@ -1140,7 +1237,6 @@ struct OnboardingFlowTests {
                 .other: .unknown,
             ],
             interactionProbe: probe,
-            siriRemotePackageInstalledOverride: true,
             initialPhoneAppInstalled: installed
         )
         .environmentObject(localization)
@@ -1180,8 +1276,8 @@ struct OnboardingFlowTests {
         #expect(viewSource.contains("action: requestBluetoothPermission"))
         #expect(viewSource.contains("action: requestInputMonitoringPermission"))
         #expect(viewSource.contains("action: requestAccessibilityPermission"))
-        #expect(viewSource.contains("model.requestInputMonitoringPermission()"))
-        #expect(viewSource.contains("model.requestAccessibilityPermission()"))
+        #expect(viewSource.contains("model.requestInputMonitoringPermission(source: .onboarding)"))
+        #expect(viewSource.contains("model.requestAccessibilityPermission(source: .onboarding)"))
         #expect(viewSource.contains("if bluetoothAuthorization == .allowedAlways"))
         #expect(viewSource.contains("Privacy_Bluetooth"))
     }
@@ -3084,6 +3180,7 @@ struct OnboardingFlowTests {
         let remoteSource = viewSource[remoteStart.lowerBound..<remoteEnd.lowerBound]
         #expect(!remoteSource.contains("model.hidStatus.text(using: localization)"))
         #expect(!remoteSource.contains("onboarding.remote.listener_status"))
+        #expect(remoteSource.contains("OnboardingHIDBusyPolicy.warning("))
         #expect(remoteSource.contains("physicalRemotePairingGuide.title"))
         #expect(remoteSource.contains("ForEach(Array(physicalRemotePairingGuide.steps.enumerated())"))
         #expect(!remoteSource.contains("ViewThatFits(in: .horizontal)"))
@@ -3095,6 +3192,8 @@ struct OnboardingFlowTests {
         let recoverySource = viewSource[recoveryStart.lowerBound..<recoveryEnd.lowerBound]
         #expect(recoverySource.contains("case .remoteButtonNotReady, .controlsNotConfirmed:"))
         #expect(recoverySource.contains("model.applyHIDSettings()"))
+        #expect(viewSource.contains("Text(recoveryTitleText(for: failure))"))
+        #expect(viewSource.contains("if failure == .remoteButtonNotReady, let hidBusyWarning"))
     }
 
     @Test func remoteStepCorrectsVoiceButtonMistakesWithoutWeakeningTheControlGate() throws {
@@ -4046,7 +4145,8 @@ struct OnboardingFlowTests {
 
         let welcome = try OnboardingOffscreenFixture(step: .welcome)
         defer { welcome.close() }
-        #expect(Set(welcome.probe.actions.keys) == ["continue"])
+        #expect(Set(welcome.probe.actions.keys) == ["community-help", "continue"])
+        invoke("community-help", on: welcome)
         invoke("continue", on: welcome)
         #expect(welcome.settings.onboardingStep == .remoteAvailability)
 
@@ -4332,7 +4432,6 @@ private final class OnboardingOffscreenFixture {
         controlSource: OnboardingControlSource? = nil,
         xiaomiModel: OnboardingXiaomiRemoteModel? = nil,
         voiceToolAvailability: [OnboardingVoiceTool: OnboardingVoiceToolAvailability]? = nil,
-        siriRemotePackageInstalled: Bool = true,
         siriRemoteInitiallyEnabled: Bool = false,
         siriRemoteNeedsUserAction: Bool = false,
         siriRemoteComponentInstalled: Bool = true
@@ -4386,7 +4485,6 @@ private final class OnboardingOffscreenFixture {
             ],
             initialInputMethodGuideStep: initialInputMethodGuideStep,
             interactionProbe: probe,
-            siriRemotePackageInstalledOverride: siriRemotePackageInstalled,
             siriRemoteComponentInstalledOverride: siriRemoteComponentInstalled
         )
         .environmentObject(localization)
