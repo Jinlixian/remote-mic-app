@@ -1,5 +1,16 @@
 # Bug 记录
 
+- [PKG 未选苹果遥控器组件时 Onboarding 不显示来源](./2026-11-29-onboarding-siri-remote-hidden-without-component.html)
+- [遥控器 HID 被独占时 Onboarding 不再说明原因，用户无法完成普通按键检查](./2026-11-29-onboarding-hid-exclusive-hint-removed.md)
+- [HID-only 档案未绑定 BLE identifier，小米遥控器语音键没有音频](./2026-11-29-hid-only-profile-unlinked-to-ble.md)
+- [重复档案合并丢失迁移的按住模式](./2026-11-29-profile-merge-drops-migrated-hold-mode.md)
+- [Apple Silicon 方向键原生事件泄漏到前台 App](./2026-11-28-apple-silicon-directional-native-arrow-leak.md)
+- [设置页蓝牙入口与教程浮层的文案和关闭按钮](./2026-11-27-permission-ui-clarity.html)
+- [事件 tap 回调对象释放后访问](./2026-11-26-event-tap-owner-use-after-free.html)
+- [安装器因 HAL 目录带组可写位阻止升级](./2026-11-26-installer-blocked-by-writable-hal-parent.md)
+- [应用内安装 Siri Remote 组件后 Onboarding 仍不显示苹果遥控器](./2026-11-25-onboarding-siri-remote-hidden-without-installer-receipt.md)
+- [RC003 语音流起始空洞（关联 10/16 秒录音尾字丢失）](./2026-11-24-rc003-early-stream-gap-first-word.md)
+- [虚拟音频引擎初始化阻塞导致语音会话永不结束、菜单栏图标长期变红](./2026-11-24-audio-engine-init-hang-stuck-voice-warning.md)
 - [Mac 麦克风选择 iPhone 连续互通麦克风后无音频](./2026-11-23-mac-microphone-continuity-capture-slow-start.md)
 - [睡眠唤醒后自动重连暂停，Fn 语音键必须手动连接或重启才恢复](./2026-11-23-fn-voice-recovery-paused.md)
 - [小米 2 Pro 原生映射校验失败后整场不再接管按键](./2026-11-23-native-mapping-verify-failure-no-retry.md)
@@ -125,7 +136,7 @@
 
 - [回眸操作顺序与删除对齐](./2026-10-15-reflections-action-alignment.html)
 
-- [RC003 长会话尾部缺失诊断（问题待定位）](./2026-10-13-rc003-audio-delivery-rate-shortfall.md)
+- [RC003 语音采样缺失：起始空洞与 10/16 秒录音尾字丢失（问题待定位）](./2026-10-13-rc003-audio-delivery-rate-shortfall.md)
 
 - [回眸播放、应用识别和删除入口问题](./2026-10-15-reflections-playback-and-capture.md)
 
@@ -244,6 +255,12 @@
 
 | 时间 | Bug | 状态 |
 | --- | --- | --- |
+| 2026-11-29 | [遥控器 HID 被独占时 Onboarding 不再说明原因，用户无法完成普通按键检查](./2026-11-29-onboarding-hid-exclusive-hint-removed.md) | 候选修复：新增 `OnboardingHIDBusyPolicy`，只在遥控器页、小米来源、未收到普通按键且 HID 状态为 `kIOReturnExclusiveAccess` 时显示共享的 Karabiner/通用占用文案；恢复卡与重新检测不变；策略与静态引用测试通过，生产视图离屏渲染出图；真实 Karabiner-Elements 独占环境待验收 |
+| 2026-11-26 | [安装器因 HAL 目录带组可写位阻止升级](./2026-11-26-installer-blocked-by-writable-hal-parent.md) | 候选修复：`reconcile` 只对 root 所有、真实目录、唯一异常是可写位的 library 作用域 HAL 层级目录执行 `chmod go-w` 并输出 `phase=repaired`；非 root、符号链接、System 只读与其它异常仍停止。新增两项夹具并完成反向验证，治理检查通过；真实签名 PKG 的 Installer 与 CoreAudio 现场验收待完成 |
+| 2026-11-25 | [应用内安装 Siri Remote 组件后 Onboarding 仍不显示苹果遥控器](./2026-11-25-onboarding-siri-remote-hidden-without-installer-receipt.md) | 候选修复：可用性判定统一为「Installer 收据 或 helper + LaunchDaemon」，Onboarding 改为实时求值，向导内安装成功后即可见；卸载器同步改为每次卸载都清除收据；公开与 Siri 开关两种构建定向测试通过；PKG 与 App 内安装两条真实路径待签名候选包验收 |
+| 2026-11-24 | [RC003 语音流起始空洞（关联 10/16 秒录音尾字丢失）](./2026-11-24-rc003-early-stream-gap-first-word.md) | 调查中：与 2026-10-13 RC003 采样缺失关联；Build 442 连续短语音 6 段中 3 段在 165–181ms 出现 88–161ms 空洞；另有 10 秒录音少 55 批次/826ms、16 秒录音少 58 批次/870ms，目标框与回眸录音同缺尾字；App 侧丢弃/入队/播放/录音计数一致；1.9.21 现场覆盖率 83.9%～95.8%，不支持“2.0.10 新引入”；两版都已有回眸录音；`856d169e`/#1028 build 346 真机回归（覆盖率 96.4%→94.3%、目标文字 93→0）已关闭，禁止直接复用；当前候选只减 2.0.10 主线程逐批负载（用量汇总、去掉临时数组），需先解释回归并补 10 次 16 秒真机与 HCI/遥控器端证据 |
+| 2026-11-24 | [虚拟音频引擎初始化阻塞导致语音会话永不结束、菜单栏图标长期变红](./2026-11-24-audio-engine-init-hang-stuck-voice-warning.md) | 候选修复：把设备枚举、`AVAudioEngine()` 构造、连线、绑定设备与 `prepare`/`start` 一并纳入有界执行，一次 HAL 阻塞最多占队列 2 秒；新增阻塞夹具并完成反向验证；真实 MiRemoteV、RC003 和第三方文字上屏待验收 |
+| 2026-11-25 | [Build 443 复测：20 秒尾字完整，50 秒仍缺“侧缺失”](./2026-10-13-rc003-audio-delivery-rate-shortfall.md#2026-11-25-00170023-复测结果) | 候选部分有效：19.6–20.8 秒会话覆盖率 96.0%～97.5% 且尾字完整；50.294/53.132 秒覆盖率 93.9%/81.9%，目标文本和回眸录音都止于“遥控器”附近；App 侧计数一致、无 flush、主线程最大滞后 38ms；与 #1032 的 HCI 边界一致，缺口在物理松键前已停止发送，待产品交互或固件处理 |
 | 2026-11-23 | [睡眠唤醒后自动重连暂停，Fn 语音键必须手动连接或重启才恢复](./2026-11-23-fn-voice-recovery-paused.md) | 候选修复：自动失败预算与系统唤醒/语音键意图分离；暂停后选中设备可各执行一次免预算恢复；71 项定向测试通过；真实 RC003、睡眠矩阵和第三方文字上屏待验收 |
 | 2026-11-20 | [Typeless 的 Fn 组合快捷键在 2.0.8 预览版后无法定义](./2026-11-20-typeless-fn-shortcut-unavailable.md) | 调查中；已补启动/退出 Fn 快照、HID/session Fn 边沿、Fn 组合观察、软件 Fn 提交和快捷键录入日志；90 项定向测试通过；根因待现场日志确认 |
 | 2026-11-20 | [卸载后残留 Siri Remote 安装收据和 Dock 固定项](./2026-11-20-uninstaller-stale-siri-receipt-and-dock-tile.md) | 候选修复：卸载成功后按条件清除 Siri Remote 收据；只移除当前控制台用户中指向被卸载 App 的 Dock 固定项；新增伪卷/偏好回放与静态门禁。真实签名 PKG、Installer 授权、双架构和真实 Dock 待验收 |

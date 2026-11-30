@@ -47,6 +47,7 @@ private struct PersonalizedConfiguration: Codable {
     let buttonShortcuts: [String: CustomKeyboardShortcut]
     let unifiedBaseBindings: [UnifiedButtonBinding]?
     let buttonApplicationProfileIDs: [String: UUID]?
+    let buttonMouseMoveDistances: [String: Int]?
     let secondaryButtonBindings: [String: [String: ConfiguredButtonAction]]
     let buttonRapidPressEnabled: [String: Bool]?
     let interactionSettings: RemoteButtonInteractionSettings?
@@ -57,6 +58,12 @@ private struct PersonalizedConfiguration: Codable {
     let appIconIdentifier: AppIconIdentifier?
     let showDockIcon: Bool
     let showStatusBarIcon: Bool?
+    let showActionFeedback: Bool?
+    let showActionSuccessFeedback: Bool?
+    /// 鼠标移动后用 OK 单击。旧配置缺字段时按默认关闭处理，与 Windows 一致。
+    let mouseClickOnOKEnabled: Bool?
+    /// 遥控器移动光标时显示定位圈；旧配置缺字段时保持当前值。
+    let mouseCursorIndicatorEnabled: Bool?
     let openMainWindowAtLaunch: Bool?
     let checksForPreReleaseUpdates: Bool?
     let experimentalContinuousRecordingEnabled: Bool?
@@ -318,6 +325,7 @@ final class AppSettings: ObservableObject {
         static let buttonBindings = "buttonBindings"
         static let buttonShortcuts = "buttonShortcuts"
         static let buttonApplicationProfileIDs = "buttonApplicationProfileIDs"
+        static let buttonMouseMoveDistances = "buttonMouseMoveDistances"
         static let secondaryButtonBindings = "secondaryButtonBindings"
         static let buttonRapidPressEnabled = "buttonRapidPressEnabled"
         static let buttonGestureTimingsByModel = "buttonGestureTimingsByModel"
@@ -332,6 +340,10 @@ final class AppSettings: ObservableObject {
         static let appIconIdentifier = "appIconIdentifier"
         static let showDockIcon = "showDockIcon"
         static let showStatusBarIcon = "showStatusBarIcon"
+        static let showActionFeedback = "showActionFeedback"
+        static let showActionSuccessFeedback = "showActionSuccessFeedback"
+        static let mouseClickOnOKEnabled = "mouseClickOnOKEnabled"
+        static let mouseCursorIndicatorEnabled = "mouseCursorIndicatorEnabled"
         static let openMainWindowAtLaunch = "openMainWindowAtLaunch"
         static let checksForPreReleaseUpdates = "checksForPreReleaseUpdates"
         static let experimentalContinuousRecordingEnabled = "experimentalContinuousRecordingEnabled"
@@ -485,21 +497,42 @@ final class AppSettings: ObservableObject {
 
     func setBaseBinding(_ configured: ConfiguredButtonAction, for button: RemoteButton,
                         trigger: ButtonTrigger, profileID: UUID?) {
+        let stored = normalizedBaseBinding(configured, button: button, profileID: profileID)
         unifiedBaseBindings.removeAll { $0.remoteProfileID == profileID && $0.button == button && $0.trigger == trigger }
         unifiedBaseBindings.append(UnifiedButtonBinding(remoteProfileID: profileID, button: button,
-                                                        trigger: trigger, configured: configured))
+                                                        trigger: trigger, configured: stored))
         guard profileID == selectedRemoteProfileID else { return }
         if trigger == .singleClick {
-            buttonBindings[button] = configured.action
-            buttonShortcuts[button] = configured.shortcut
-            buttonApplicationProfileIDs[button] = configured.applicationProfileID
+            buttonBindings[button] = stored.action
+            buttonShortcuts[button] = stored.shortcut
+            buttonApplicationProfileIDs[button] = stored.applicationProfileID
+            if stored.isMouseMove {
+                buttonMouseMoveDistances[button] = stored.resolvedMouseMoveDistance
+            }
         } else {
             var bindings = secondaryButtonBindings[button] ?? [:]
-            bindings[trigger] = configured
+            bindings[trigger] = stored
             secondaryButtonBindings[button] = bindings
         }
         dropUnrunnableHoldMode(for: button)
         saveSelectedRemoteProfileMappings()
+    }
+
+    /// 鼠标距离是绑定级参数，而不是动作枚举的一部分。动作切走再切回时
+    /// 保持上一次距离；旧配置缺字段时使用仓库默认值。
+    private func normalizedBaseBinding(
+        _ configured: ConfiguredButtonAction,
+        button: RemoteButton,
+        profileID: UUID?
+    ) -> ConfiguredButtonAction {
+        guard configured.isMouseMove, configured.mouseMoveDistance == nil else {
+            return configured
+        }
+        var result = configured
+        result.mouseMoveDistance = profileID == selectedRemoteProfileID
+            ? buttonMouseMoveDistances[button] ?? ConfiguredButtonAction.defaultMouseMoveDistance
+            : ConfiguredButtonAction.defaultMouseMoveDistance
+        return result
     }
 
     @discardableResult
@@ -509,7 +542,8 @@ final class AppSettings: ObservableObject {
         guard let data = defaults.data(forKey: "unifiedBaseBindings"),
               let stored = try? JSONDecoder().decode([UnifiedButtonBinding].self, from: data)
         else { return false }
-        return stored.first { $0.remoteProfileID == profileID && $0.button == button && $0.trigger == trigger }?.configured == configured
+        return stored.first { $0.remoteProfileID == profileID && $0.button == button && $0.trigger == trigger }?.configured
+            == normalizedBaseBinding(configured, button: button, profileID: profileID)
     }
 
     func hasExplicitBaseBinding(for button: RemoteButton, trigger: ButtonTrigger,
@@ -642,6 +676,13 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    @Published var buttonMouseMoveDistances: [RemoteButton: Int] {
+        didSet {
+            saveButtonMouseMoveDistances()
+            saveSelectedRemoteProfileMappings()
+        }
+    }
+
     @Published var secondaryButtonBindings: [RemoteButton: [ButtonTrigger: ConfiguredButtonAction]] {
         didSet {
             onInteractionModeChanged?(selectedRemoteProfileID)
@@ -738,6 +779,32 @@ final class AppSettings: ObservableObject {
 
     @Published var showStatusBarIcon: Bool {
         didSet { defaults.set(showStatusBarIcon, forKey: Keys.showStatusBarIcon) }
+    }
+
+    @Published var showActionFeedback: Bool {
+        didSet {
+            defaults.set(showActionFeedback, forKey: Keys.showActionFeedback)
+        }
+    }
+
+    @Published var showActionSuccessFeedback: Bool {
+        didSet {
+            defaults.set(showActionSuccessFeedback, forKey: Keys.showActionSuccessFeedback)
+        }
+    }
+
+    /// 鼠标移动后，OK 在最近有效移动窗口内改为左键单击。
+    @Published var mouseClickOnOKEnabled: Bool {
+        didSet {
+            defaults.set(mouseClickOnOKEnabled, forKey: Keys.mouseClickOnOKEnabled)
+        }
+    }
+
+    /// 遥控器鼠标移动成功时，在光标周围显示定位圈。
+    @Published var mouseCursorIndicatorEnabled: Bool {
+        didSet {
+            defaults.set(mouseCursorIndicatorEnabled, forKey: Keys.mouseCursorIndicatorEnabled)
+        }
     }
 
     @Published var openMainWindowAtLaunch: Bool {
@@ -1126,6 +1193,21 @@ final class AppSettings: ObservableObject {
         }
 
         if let decoded = Self.decodeSetting(
+            [String: Int].self,
+            forKey: Keys.buttonMouseMoveDistances,
+            from: defaults,
+            corrupted: &corruptedKeys
+        ) {
+            buttonMouseMoveDistances = Dictionary(
+                uniqueKeysWithValues: decoded.compactMap { key, value in
+                    RemoteButton(rawValue: key).map { ($0, value) }
+                }
+            )
+        } else {
+            buttonMouseMoveDistances = [:]
+        }
+
+        if let decoded = Self.decodeSetting(
             [String: Bool].self,
             forKey: Keys.buttonRapidPressEnabled,
             from: defaults,
@@ -1189,6 +1271,16 @@ final class AppSettings: ObservableObject {
         showStatusBarIcon = defaults.object(forKey: Keys.showStatusBarIcon) == nil
             ? true
             : defaults.bool(forKey: Keys.showStatusBarIcon)
+        showActionFeedback = defaults.object(forKey: Keys.showActionFeedback) == nil
+            ? true
+            : defaults.bool(forKey: Keys.showActionFeedback)
+        showActionSuccessFeedback = defaults.object(forKey: Keys.showActionSuccessFeedback) == nil
+            ? true
+            : defaults.bool(forKey: Keys.showActionSuccessFeedback)
+        mouseClickOnOKEnabled = defaults.bool(forKey: Keys.mouseClickOnOKEnabled)
+        mouseCursorIndicatorEnabled = defaults.object(
+            forKey: Keys.mouseCursorIndicatorEnabled
+        ) == nil ? true : defaults.bool(forKey: Keys.mouseCursorIndicatorEnabled)
         openMainWindowAtLaunch = defaults.object(forKey: Keys.openMainWindowAtLaunch) == nil
             ? true
             : defaults.bool(forKey: Keys.openMainWindowAtLaunch)
@@ -1976,7 +2068,8 @@ final class AppSettings: ObservableObject {
             return ConfiguredButtonAction(
                 action: buttonBindings[button] ?? .disabled,
                 shortcut: buttonShortcuts[button],
-                applicationProfileID: applicationProfileID(for: button)
+                applicationProfileID: applicationProfileID(for: button),
+                mouseMoveDistance: buttonMouseMoveDistances[button]
             )
         }
         return secondaryButtonBindings[button]?[trigger] ?? .disabled
@@ -2002,7 +2095,8 @@ final class AppSettings: ObservableObject {
             return ConfiguredButtonAction(
                 action: bindings[button] ?? Self.defaultBindings[button] ?? .disabled,
                 shortcut: shortcuts[button],
-                applicationProfileID: profile.mappings.parsedButtonApplicationProfileIDs[button]
+                applicationProfileID: profile.mappings.parsedButtonApplicationProfileIDs[button],
+                mouseMoveDistance: profile.mappings.parsedButtonMouseMoveDistances[button]
             )
         }
         return profile.mappings.parsedSecondaryButtonBindings[button]?[trigger] ?? .disabled
@@ -2436,6 +2530,7 @@ final class AppSettings: ObservableObject {
         }
         buttonShortcuts = profile.mappings.parsedButtonShortcuts
         buttonApplicationProfileIDs = profile.mappings.parsedButtonApplicationProfileIDs
+        buttonMouseMoveDistances = profile.mappings.parsedButtonMouseMoveDistances
         secondaryButtonBindings = profile.mappings.parsedSecondaryButtonBindings
         buttonRapidPressEnabled = profile.mappings.parsedButtonRapidPressEnabled
         interactionSettings = profile.mappings.interactionSettings ?? RemoteButtonInteractionSettings()
@@ -2496,6 +2591,33 @@ final class AppSettings: ObservableObject {
             return nil
         }
         return index
+    }
+
+    /// 将 HID-only 档案绑定到 HID 指纹已经证明是同一物理设备的 BLE identifier。
+    ///
+    /// 只用于档案还没有 BLE 字段的首次绑定；已有 identifier 的替换必须走
+    /// `replaceBluetoothIdentifier`，避免两条路径对旧值和恢复预算产生不同语义。
+    @discardableResult
+    func linkBluetoothIdentifier(for profileID: UUID, with identifier: UUID) -> Bool {
+        guard let index = remoteDeviceProfiles.firstIndex(where: { $0.id == profileID }) else {
+            return false
+        }
+        guard remoteDeviceProfiles[index].bluetoothIdentifier == nil,
+              let fingerprint = remoteDeviceProfiles[index].hidFingerprint,
+              RemoteIdentityFingerprint.candidates(for: identifier).contains(fingerprint),
+              remoteDeviceProfiles[index].model == .unknown ||
+                  remoteDeviceProfiles[index].model == .rc001 ||
+                  remoteDeviceProfiles[index].model == .rc003
+        else { return false }
+        guard !remoteDeviceProfiles.contains(where: {
+            $0.id != profileID && $0.bluetoothIdentifier == identifier
+        }) else { return false }
+        preserveRemoteProfilesBeforeMerge()
+        remoteDeviceProfiles[index].bluetoothIdentifier = identifier
+        AppLogger.shared.write(
+            "SETTINGS REMOTE_IDENTITY phase=completed result=linked reason=hid_fingerprint_match"
+        )
+        return true
     }
 
     /// 将同一物理设备的新 CoreBluetooth identifier 写回已有档案。
@@ -2659,6 +2781,7 @@ final class AppSettings: ObservableObject {
             buttonBindings: buttonBindings,
             buttonShortcuts: buttonShortcuts,
             buttonApplicationProfileIDs: buttonApplicationProfileIDs,
+            buttonMouseMoveDistances: buttonMouseMoveDistances,
             secondaryButtonBindings: secondaryButtonBindings,
             buttonRapidPressEnabled: buttonRapidPressEnabled,
             interactionSettings: interactionSettings
@@ -2806,6 +2929,7 @@ final class AppSettings: ObservableObject {
             merged.mappings.buttonBindings = discarded.mappings.buttonBindings
             merged.mappings.buttonShortcuts = discarded.mappings.buttonShortcuts
             merged.mappings.buttonApplicationProfileIDs = discarded.mappings.buttonApplicationProfileIDs
+            merged.mappings.buttonMouseMoveDistances = discarded.mappings.buttonMouseMoveDistances
             merged.mappings.secondaryButtonBindings = discarded.mappings.secondaryButtonBindings
             merged.mappings.buttonRapidPressEnabled = discarded.mappings.buttonRapidPressEnabled
         }
@@ -2817,27 +2941,38 @@ final class AppSettings: ObservableObject {
         return merged
     }
 
+    /// 主档已有的模式和时间优先；缺失项从旧档补齐。迁移生成的 `repeatSingle`
+    /// 也是用户行为配置，不能因为 `hasCustomInteractionSettings` 为 false 就丢弃。
     private static func mergingInteractionSettings(
         kept: RemoteButtonInteractionSettings?,
         discarded: RemoteButtonInteractionSettings?
     ) -> RemoteButtonInteractionSettings? {
-        guard let discarded, hasCustomInteractionSettings(discarded) else { return kept }
+        guard let discarded else { return kept }
         var merged = kept ?? RemoteButtonInteractionSettings()
-        guard !hasCustomInteractionSettings(merged) else { return merged }
         let defaultTiming = RemoteButtonGestureTiming()
-        if discarded.doubleClickMilliseconds != defaultTiming.doubleClickMilliseconds {
+        if merged.doubleClickMilliseconds == defaultTiming.doubleClickMilliseconds,
+           discarded.doubleClickMilliseconds != defaultTiming.doubleClickMilliseconds {
             merged.doubleClickMilliseconds = discarded.doubleClickMilliseconds
         }
-        if discarded.longPressMilliseconds != defaultTiming.longPressMilliseconds {
+        if merged.longPressMilliseconds == defaultTiming.longPressMilliseconds,
+           discarded.longPressMilliseconds != defaultTiming.longPressMilliseconds {
             merged.longPressMilliseconds = discarded.longPressMilliseconds
         }
-        let migrated = discarded.migratedRepeatButtons
-        for (button, mode) in discarded.modes
-        where mode != RemoteButtonHoldMode.repeatSingle.rawValue
-            || migrated?.contains(button) != true {
+        let discardedMigrated = Set(discarded.migratedRepeatButtons ?? [])
+        for (button, mode) in discarded.modes where merged.modes[button] == nil {
             merged.modes[button] = mode
-            merged.migratedRepeatButtons?.removeAll { $0 == button }
+            if discardedMigrated.contains(button),
+               mode == RemoteButtonHoldMode.repeatSingle.rawValue {
+                var migrated = merged.migratedRepeatButtons ?? []
+                if !migrated.contains(button) {
+                    migrated.append(button)
+                }
+                merged.migratedRepeatButtons = migrated
+            } else {
+                merged.migratedRepeatButtons?.removeAll { $0 == button }
+            }
         }
+        if kept == nil, merged == RemoteButtonInteractionSettings() { return nil }
         return merged
     }
 
@@ -2884,6 +3019,7 @@ final class AppSettings: ObservableObject {
         effectiveButtonBindings(mappings) != defaultBindings ||
             !mappings.parsedButtonShortcuts.isEmpty ||
             !mappings.parsedButtonApplicationProfileIDs.isEmpty ||
+            !mappings.parsedButtonMouseMoveDistances.isEmpty ||
             !mappings.parsedSecondaryButtonBindings.isEmpty ||
             !mappings.parsedButtonRapidPressEnabled.isEmpty
     }
@@ -2895,6 +3031,7 @@ final class AppSettings: ObservableObject {
         effectiveButtonBindings(lhs) == effectiveButtonBindings(rhs) &&
             lhs.parsedButtonShortcuts == rhs.parsedButtonShortcuts &&
             lhs.parsedButtonApplicationProfileIDs == rhs.parsedButtonApplicationProfileIDs &&
+            lhs.parsedButtonMouseMoveDistances == rhs.parsedButtonMouseMoveDistances &&
             lhs.parsedSecondaryButtonBindings == rhs.parsedSecondaryButtonBindings &&
             lhs.parsedButtonRapidPressEnabled == rhs.parsedButtonRapidPressEnabled
     }
@@ -3277,6 +3414,7 @@ final class AppSettings: ObservableObject {
               mappings.parsedButtonBindings == defaultBindings,
               mappings.buttonShortcuts.isEmpty,
               (mappings.buttonApplicationProfileIDs ?? [:]).isEmpty,
+              (mappings.buttonMouseMoveDistances ?? [:]).isEmpty,
               mappings.secondaryButtonBindings.isEmpty,
               (mappings.buttonRapidPressEnabled ?? [:]).isEmpty,
               interactionSettingsAreMigrationOnly(mappings.interactionSettings)
@@ -3330,10 +3468,12 @@ final class AppSettings: ObservableObject {
         var bindings = secondaryButtonBindings[button] ?? [:]
         let shortcut = bindings[trigger]?.shortcut
         let applicationProfileID = bindings[trigger]?.applicationProfileID
+        let mouseMoveDistance = bindings[trigger]?.mouseMoveDistance
         bindings[trigger] = ConfiguredButtonAction(
             action: action,
             shortcut: shortcut,
-            applicationProfileID: applicationProfileID
+            applicationProfileID: applicationProfileID,
+            mouseMoveDistance: mouseMoveDistance
         )
         secondaryButtonBindings[button] = bindings.isEmpty ? nil : bindings
     }
@@ -3769,6 +3909,11 @@ final class AppSettings: ObservableObject {
             buttonApplicationProfileIDs: Dictionary(
                 uniqueKeysWithValues: buttonApplicationProfileIDs.map { ($0.key.rawValue, $0.value) }
             ),
+            buttonMouseMoveDistances: buttonMouseMoveDistances.isEmpty
+                ? nil
+                : Dictionary(
+                    uniqueKeysWithValues: buttonMouseMoveDistances.map { ($0.key.rawValue, $0.value) }
+                ),
             secondaryButtonBindings: Dictionary(
                 uniqueKeysWithValues: secondaryButtonBindings.map { button, bindings in
                     (
@@ -3792,6 +3937,10 @@ final class AppSettings: ObservableObject {
             appIconIdentifier: appIconIdentifier,
             showDockIcon: showDockIcon,
             showStatusBarIcon: showStatusBarIcon,
+            showActionFeedback: showActionFeedback,
+            showActionSuccessFeedback: showActionSuccessFeedback,
+            mouseClickOnOKEnabled: mouseClickOnOKEnabled,
+            mouseCursorIndicatorEnabled: mouseCursorIndicatorEnabled,
             openMainWindowAtLaunch: openMainWindowAtLaunch,
             checksForPreReleaseUpdates: checksForPreReleaseUpdates,
             experimentalContinuousRecordingEnabled: experimentalContinuousRecordingEnabled,
@@ -3898,6 +4047,11 @@ final class AppSettings: ObservableObject {
             let mappings = profile.mappings
             try validate(mappings.buttonBindings, mappings.buttonShortcuts,
                 mappings.buttonApplicationProfileIDs ?? [:], mappings.secondaryButtonBindings)
+            for (key, distance) in mappings.buttonMouseMoveDistances ?? [:] {
+                guard RemoteButton(rawValue: key) != nil,
+                      ConfiguredButtonAction.mouseMoveDistanceRange.contains(distance)
+                else { throw AppConfigurationError.invalidValues }
+            }
         }
         // Reuse local pairing only for an existing configuration ID. Never import pairing identities.
         preferences.remoteDeviceProfiles = preferences.remoteDeviceProfiles.map { value in
@@ -3928,6 +4082,7 @@ final class AppSettings: ObservableObject {
             chromecastEnabled: chromecastEnabled, chromecastVoiceMode: chromecastVoiceMode,
             siriRemoteScrollArrowReversed: siriRemoteScrollArrowReversed,
             siriRemoteCursorFeedbackVisible: siriRemoteCursorFeedbackVisible,
+            mouseCursorIndicatorEnabled: mouseCursorIndicatorEnabled,
             siriRemoteEnabled: siriRemoteEnabled, siriRemoteNeedsUserAction: siriRemoteNeedsUserAction,
             localTranscriptHistoryEnabled: localTranscriptHistoryEnabled,
             localOriginalAudioRecordingEnabled: localOriginalAudioRecordingEnabled,
@@ -4012,6 +4167,7 @@ final class AppSettings: ObservableObject {
         buttonBindings = Dictionary(uniqueKeysWithValues: c.buttonBindings.compactMap { key,value in RemoteButton(rawValue: key).map { ($0,value) } })
         buttonShortcuts = Dictionary(uniqueKeysWithValues: c.buttonShortcuts.compactMap { key,value in RemoteButton(rawValue: key).map { ($0,value) } })
         buttonApplicationProfileIDs = Dictionary(uniqueKeysWithValues: (c.buttonApplicationProfileIDs ?? [:]).compactMap { key,value in RemoteButton(rawValue: key).map { ($0,value) } })
+        buttonMouseMoveDistances = Dictionary(uniqueKeysWithValues: (c.buttonMouseMoveDistances ?? [:]).compactMap { key,value in RemoteButton(rawValue: key).map { ($0,value) } })
         secondaryButtonBindings = Dictionary(uniqueKeysWithValues: c.secondaryButtonBindings.compactMap { key,values in
             RemoteButton(rawValue: key).map { button in (button, Dictionary(uniqueKeysWithValues: values.compactMap { k,v in ButtonTrigger(rawValue: k).map { ($0,v) } })) }
         })
@@ -4028,6 +4184,10 @@ final class AppSettings: ObservableObject {
         if let value = c.appIconIdentifier { appIconIdentifier = value }
         showDockIcon = c.showDockIcon
         if let value = c.showStatusBarIcon { showStatusBarIcon = value }
+        if let value = c.showActionFeedback { showActionFeedback = value }
+        if let value = c.showActionSuccessFeedback { showActionSuccessFeedback = value }
+        if let value = c.mouseClickOnOKEnabled { mouseClickOnOKEnabled = value }
+        if let value = c.mouseCursorIndicatorEnabled { mouseCursorIndicatorEnabled = value }
         if let value = c.openMainWindowAtLaunch { openMainWindowAtLaunch = value }
         if let value = c.checksForPreReleaseUpdates { checksForPreReleaseUpdates = value }
         voiceKeyMode = c.voiceKeyMode ?? .function
@@ -4042,6 +4202,9 @@ final class AppSettings: ObservableObject {
             siriRemoteScrollArrowReversed = preferences.siriRemoteScrollArrowReversed
             if let visible = preferences.siriRemoteCursorFeedbackVisible {
                 siriRemoteCursorFeedbackVisible = visible
+            }
+            if let indicator = preferences.mouseCursorIndicatorEnabled {
+                mouseCursorIndicatorEnabled = indicator
             }
             siriRemoteEnabled = preferences.siriRemoteEnabled
             siriRemoteNeedsUserAction = preferences.siriRemoteNeedsUserAction
@@ -4275,6 +4438,18 @@ final class AppSettings: ObservableObject {
         if let showStatusBarIcon = configuration.showStatusBarIcon {
             self.showStatusBarIcon = showStatusBarIcon
         }
+        if let showActionFeedback = configuration.showActionFeedback {
+            self.showActionFeedback = showActionFeedback
+        }
+        if let showActionSuccessFeedback = configuration.showActionSuccessFeedback {
+            self.showActionSuccessFeedback = showActionSuccessFeedback
+        }
+        if let mouseClickOnOKEnabled = configuration.mouseClickOnOKEnabled {
+            self.mouseClickOnOKEnabled = mouseClickOnOKEnabled
+        }
+        if let mouseCursorIndicatorEnabled = configuration.mouseCursorIndicatorEnabled {
+            self.mouseCursorIndicatorEnabled = mouseCursorIndicatorEnabled
+        }
         if let openMainWindowAtLaunch = configuration.openMainWindowAtLaunch {
             self.openMainWindowAtLaunch = openMainWindowAtLaunch
         }
@@ -4334,6 +4509,11 @@ final class AppSettings: ObservableObject {
     private static func validatedConfiguredAction(
         _ binding: ConfiguredButtonAction
     ) -> ConfiguredButtonAction? {
+        if binding.isMouseMove,
+           let distance = binding.mouseMoveDistance,
+           !ConfiguredButtonAction.mouseMoveDistanceRange.contains(distance) {
+            return nil
+        }
         if binding.action == .combinationAction {
             guard let id = binding.macroID, id.range(of: "^[A-Za-z0-9][A-Za-z0-9._-]{7,127}$", options: .regularExpression) != nil else { return nil }
         }
@@ -4469,6 +4649,29 @@ final class AppSettings: ObservableObject {
                 throw AppConfigurationError.invalidValues
             }
         }
+        let validDistance = ConfiguredButtonAction.mouseMoveDistanceRange
+        for binding in configuration.unifiedBaseBindings ?? [] where binding.configured.isMouseMove {
+            guard binding.configured.mouseMoveDistance.map(validDistance.contains) ?? true else {
+                throw AppConfigurationError.invalidValues
+            }
+        }
+        for bindings in configuration.secondaryButtonBindings.values {
+            for binding in bindings.values where binding.isMouseMove {
+                guard binding.mouseMoveDistance.map(validDistance.contains) ?? true else {
+                    throw AppConfigurationError.invalidValues
+                }
+            }
+        }
+        if let backup = configuration.continuousRecordingPowerBindingBackup, backup.isMouseMove {
+            guard backup.mouseMoveDistance.map(validDistance.contains) ?? true else {
+                throw AppConfigurationError.invalidValues
+            }
+        }
+        for distance in (configuration.buttonMouseMoveDistances ?? [:]).values {
+            guard validDistance.contains(distance) else {
+                throw AppConfigurationError.invalidValues
+            }
+        }
         return configuration
     }
 
@@ -4492,6 +4695,15 @@ final class AppSettings: ObservableObject {
         )
         if let data = try? JSONEncoder().encode(raw) {
             defaults.set(data, forKey: Keys.buttonApplicationProfileIDs)
+        }
+    }
+
+    private func saveButtonMouseMoveDistances() {
+        let raw = Dictionary(
+            uniqueKeysWithValues: buttonMouseMoveDistances.map { ($0.key.rawValue, $0.value) }
+        )
+        if let data = try? JSONEncoder().encode(raw) {
+            defaults.set(data, forKey: Keys.buttonMouseMoveDistances)
         }
     }
 
@@ -4601,11 +4813,15 @@ final class AppSettings: ObservableObject {
         snapshot.allowsKeyHold = button.allowsKeyHold
         snapshot.holdableSingle = snapshot.single
         snapshot.holdableLong = snapshot.long
+        // 旧迁移把隐式重复当作一次性配置；如果之后增加了双击，键盘动作要退回单击。
+        // 鼠标移动不同：交互控制器会在双击窗口结束后启动连续移动，不能把用户可见的
+        // 「按住时重复单击动作」静默降级成只移动一次。
+        let doubleClickRequiresOneShot = snapshot.recognizesDouble && !snapshot.single.isMouseMove
         if snapshot.mode == .repeatSingle,
            interactionModeOverride?(profileID ?? selectedRemoteProfileID, button) == nil,
            timing.migratedRepeatButtons?.contains(button.rawValue) == true,
-           snapshot.hasOpaqueBinding || snapshot.recognizesDouble || snapshot.recognizesLong ||
-            !snapshot.single.allowsHoldRepeat {
+           snapshot.hasOpaqueBinding || doubleClickRequiresOneShot ||
+            snapshot.recognizesLong || !snapshot.single.allowsHoldRepeat {
             snapshot.mode = .once
         }
         // A hold choice that the current actions cannot run is dropped, not turned into a
@@ -4692,6 +4908,7 @@ final class AppSettings: ObservableObject {
             buttonBindings: buttonBindings,
             buttonShortcuts: buttonShortcuts,
             buttonApplicationProfileIDs: buttonApplicationProfileIDs,
+            buttonMouseMoveDistances: buttonMouseMoveDistances,
             secondaryButtonBindings: secondaryButtonBindings,
             buttonRapidPressEnabled: buttonRapidPressEnabled,
             interactionSettings: interactionSettings
@@ -5147,15 +5364,17 @@ final class AppSettings: ObservableObject {
     }
 
     /// Complementary recovery merge for interaction settings. Existing explicit values win,
-    /// but custom timing and custom hold modes from different snapshots are both retained.
+    /// but missing modes and custom timing from another snapshot are retained. A migration-only
+    /// snapshot still carries real hold behavior and must not be dropped.
     private static func mergingRecoveredInteractionSettings(
         kept: RemoteButtonInteractionSettings?,
         discarded: RemoteButtonInteractionSettings?
     ) -> RemoteButtonInteractionSettings? {
-        guard let discarded, hasCustomInteractionSettings(discarded) else { return kept }
+        guard let discarded else { return kept }
         let recovered = sanitizingRecoveredInteractionSettings(discarded)
-        guard var merged = kept else { return recovered }
-        guard hasCustomInteractionSettings(merged) else { return recovered }
+        guard var merged = kept else {
+            return recovered == RemoteButtonInteractionSettings() ? nil : recovered
+        }
         let defaultTiming = RemoteButtonGestureTiming()
         if merged.doubleClickMilliseconds == defaultTiming.doubleClickMilliseconds,
            recovered.doubleClickMilliseconds != defaultTiming.doubleClickMilliseconds {

@@ -369,6 +369,27 @@ struct RemoteButtonsTests {
         #expect(Set(ButtonAction.allCases.map(\.category)) == Set(ButtonActionCategory.allCases))
     }
 
+    @Test func mouseMoveActionsHaveTheirOwnCategoryAndRepeat() throws {
+        let actions: [ButtonAction] = [
+            .mouseMoveUp, .mouseMoveDown, .mouseMoveLeft, .mouseMoveRight,
+        ]
+        #expect(actions.allSatisfy { $0.category == .mouse })
+        #expect(ButtonActionCategory.allCases.last == .mouse)
+        #expect(actions.allSatisfy { $0.allowsRepeat })
+        #expect(actions.allSatisfy { $0.mouseMoveDirection != nil })
+        #expect(ButtonAction.arrowUp.mouseMoveDirection == nil)
+
+        let configured = ConfiguredButtonAction(
+            action: .mouseMoveRight,
+            shortcut: nil,
+            mouseMoveDistance: 33
+        )
+        let data = try JSONEncoder().encode(configured)
+        let decoded = try JSONDecoder().decode(ConfiguredButtonAction.self, from: data)
+        #expect(decoded == configured)
+        #expect(decoded.resolvedMouseMoveDistance == 33)
+    }
+
     @Test func customShortcutsRepeatOnlyForUnmodifiedBackspaceAndDirections() {
         #expect(!ButtonAction.customShortcut.allowsRepeat)
         #expect(!ButtonAction.commandReturn.allowsRepeat)
@@ -534,6 +555,22 @@ struct RemoteButtonsTests {
 
         #expect(handled)
         #expect(called)
+    }
+
+    @Test func focusInputReportsFinalComposerResultThroughCompletion() {
+        var results: [Bool] = []
+        let handled = KeyboardInjector.send(
+            .focusInput,
+            frontmostComposerFocuser: { completion in
+                completion(false)
+                return true
+            },
+            accessibilityTrusted: { true },
+            completion: { results.append($0) }
+        )
+
+        #expect(handled)
+        #expect(results == [false])
     }
 
     @Test func focusInputRequiresAccessibilityPermission() {
@@ -3402,6 +3439,34 @@ struct RemoteButtonsTests {
         #expect(!didPost)
     }
 
+    @Test func mouseMoveActionSendsConfiguredDistance() {
+        var moves: [(MouseMoveDirection, Int)] = []
+        let handled = KeyboardInjector.send(
+            .mouseMoveRight,
+            mouseMoveDistance: 37,
+            accessibilityTrusted: { true },
+            mouseMovePoster: { direction, distance in
+                moves.append((direction, distance))
+                return true
+            }
+        )
+        #expect(handled)
+        #expect(moves.count == 1)
+        #expect(moves.first?.0 == .right)
+        #expect(moves.first?.1 == 37)
+
+        var defaultDistance = 0
+        _ = KeyboardInjector.send(
+            .mouseMoveUp,
+            accessibilityTrusted: { true },
+            mouseMovePoster: { _, distance in
+                defaultDistance = distance
+                return true
+            }
+        )
+        #expect(defaultDistance == ConfiguredButtonAction.defaultMouseMoveDistance)
+    }
+
     @Test func unconfiguredCustomShortcutDoesNotReportPermissionFailure() {
         #expect(KeyboardInjector.send(
             .customShortcut,
@@ -3412,6 +3477,58 @@ struct RemoteButtonsTests {
     @Test func missingApplicationIsHandledWithoutPermissionFailure() {
         #expect(KeyboardInjector.send(.openCodex, applicationURL: { _ in nil }))
         #expect(KeyboardInjector.send(.openCustomApplication))
+    }
+
+    @Test func reportsFinalResultThroughCompletion() {
+        struct LaunchFailure: Error {}
+        let appURL = URL(fileURLWithPath: "/Applications/Codex.app")
+        var failedResults: [Bool] = []
+        _ = KeyboardInjector.send(
+            .openCodex,
+            applicationURL: { _ in appURL },
+            applicationOpener: { _, _, completion in
+                completion(nil, LaunchFailure())
+            },
+            frontmostApplication: { nil },
+            completion: { failedResults.append($0) }
+        )
+        #expect(failedResults == [false])
+
+        var openedResults: [Bool] = []
+        _ = KeyboardInjector.send(
+            .openCodex,
+            applicationURL: { _ in appURL },
+            applicationOpener: { _, _, completion in
+                completion(4_242, nil)
+            },
+            frontmostApplication: { nil },
+            completion: { openedResults.append($0) }
+        )
+        #expect(openedResults == [true])
+
+        var missingResults: [Bool] = []
+        _ = KeyboardInjector.send(
+            .openCodex,
+            applicationURL: { _ in nil },
+            completion: { missingResults.append($0) }
+        )
+        #expect(missingResults == [false])
+
+        var keyResults: [Bool] = []
+        _ = KeyboardInjector.send(
+            .commandCopy,
+            keyPoster: { _, _ in true },
+            completion: { keyResults.append($0) }
+        )
+        #expect(keyResults == [true])
+
+        var deniedResults: [Bool] = []
+        _ = KeyboardInjector.send(
+            .commandCopy,
+            accessibilityTrusted: { false },
+            completion: { deniedResults.append($0) }
+        )
+        #expect(deniedResults == [false])
     }
 
     @Test func customApplicationLaunchUsesTheSelectedProfileAndFocusStrategy() {
