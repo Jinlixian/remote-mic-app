@@ -158,6 +158,51 @@ enum HIDMappingRecoveryPolicy {
     }
 }
 
+/// 系统唤醒后补写语音键映射的有限重试。
+///
+/// 语音键的 `F5 → Fn` 只由 `applyHIDSettings()` 写入，而该方法只在蓝牙桥从非
+/// ready 进入 ready 时触发。唤醒时若链路没有发生跃迁（例如睡前本来就没就绪，
+/// `RemoteWakeRecoveryPolicy` 会直接跳过唤醒重连），HID 服务虽然重新附着、普通键
+/// 也重新中和，语音键却会一直保持原始 F5，第三方语音工具收不到 Fn。
+///
+/// 用户真正回来时（屏幕唤醒）是一个明确事件，这里不再依赖蓝牙状态，直接做有界补写。
+enum VoiceFunctionMappingWakeRecoveryPolicy {
+    /// 唤醒后 HID 服务可能晚于蓝牙就绪才枚举出来；四次尝试覆盖约 17.5 秒，
+    /// 之后停止，不持续轮询。
+    static let retryDelays: [TimeInterval] = [0.5, 2, 5, 10]
+
+    /// `systemDidWake` 在睡眠期间每 40 秒左右会被维护性暗唤醒触发一次，屏幕并不点亮，
+    /// 也没有用户操作。现场日志里一次 5 小时的睡眠有 503 次 `system_did_wake`、只有
+    /// 12 次 `screen_did_wake`；只在系统唤醒上排程会让整夜产生上千次空写。
+    ///
+    /// 因此以 `screenDidWake`（用户真正回到机器前）为准；`systemDidWake` 只在其发生
+    /// 时屏幕已经点亮（例如合盖接外显）才排程。
+    static func shouldSchedule(
+        event: SystemAudioLifecycleEvent,
+        started: Bool,
+        customMappingEnabled: Bool,
+        displayAsleep: Bool
+    ) -> Bool {
+        guard started, customMappingEnabled else { return false }
+        switch event {
+        case .screenDidWake:
+            return true
+        case .systemDidWake:
+            return !displayAsleep
+        default:
+            return false
+        }
+    }
+
+    /// 不在排程前用 `voiceFunctionMapper.isApplied` 提前判定：那个标记只描述
+    /// 上一次写入，唤醒后系统可能已经重建了 HID 服务，标记仍是旧值。每次唤醒
+    /// 都按真实枚举结果重写，四次跑满后停止。
+    static func retryDelay(forAttempt attempt: Int, started: Bool) -> TimeInterval? {
+        guard started, retryDelays.indices.contains(attempt) else { return nil }
+        return retryDelays[attempt]
+    }
+}
+
 enum MobileVoiceStopDisposition: Equatable {
     case ignoredInactive
     case ignoredAlreadyStopping(cancelledPendingRestart: Bool)
@@ -368,6 +413,34 @@ enum VoiceKeySessionPreservationPolicy {
     }
 }
 
+/// 语音键软件按下失败的具体阶段。
+///
+/// 公开事件原先只允许一个 `voice_key_press_failed`，现场无法区分是待定按键没
+/// 清掉、输入法准备失败，还是辅助功能没生效。这里把内部三个失败分支映射成稳定
+/// reason，只影响诊断，不改变任何按键行为。
+enum VoiceKeyPressFailure: String {
+    case pendingDown = "voice_key_pending_down"
+    case sourcePrepare = "voice_key_source_prepare_failed"
+    case injectDenied = "voice_key_inject_denied"
+    case injectFailed = "voice_key_inject_failed"
+}
+
+/// 公开事件原先只记录 `bluetooth_unavailable`，把关闭、权限拒绝、系统重置和
+/// 未初始化合并成同一条。这里按 `BluetoothBridgeState` 的状态键拆开，只影响
+/// 诊断 reason，不改变连接行为。
+enum BluetoothUnavailablePublicReason {
+    static func reason(forStatusKey key: String) -> String {
+        switch key {
+        case "bluetooth.status.off": return "bluetooth_powered_off"
+        case "bluetooth.status.permission_denied": return "bluetooth_permission_denied"
+        case "bluetooth.status.unsupported": return "bluetooth_unsupported"
+        case "bluetooth.status.resetting": return "bluetooth_resetting"
+        case "bluetooth.status.initializing": return "bluetooth_initializing"
+        default: return "bluetooth_unavailable"
+        }
+    }
+}
+
 struct CommandVoiceActivationAudioBuffer {
     private let maximumSampleCount: Int
     private var samples: [Int16] = []
@@ -537,23 +610,45 @@ struct BluetoothVoiceTailSnapshot: Equatable {
     let finalWindowPeak: Int
     let finalWindowRMS: Int
     let lastAudioAgeMilliseconds: Int?
+    /// 整段会话（不是尾部窗口）的样本数与峰值 / RMS。
+    let sessionSampleCount: Int
+    let sessionPeak: Int
+    let sessionRMS: Int
+    /// 与 `BluetoothVoiceTailDiagnostics.sessionLevelThresholdsDBFS` 一一对应的占比（%）。
+    let sessionLevelPercents: [Double]
 }
 
 struct BluetoothVoiceTailDiagnostics {
     static let sampleRate = 16_000
     static let maximumSampleCount = 4_800
+    /// 整段电平分布的门槛（dBFS）。不引入任何语音检测规则：只回答
+    /// 「这段音频里有多大比例的样本落在这个电平以上」。
+    static let sessionLevelThresholdsDBFS = [-20, -30, -40, -50, -60]
+
+    private static let sessionLevelThresholdMagnitudes: [Int] = sessionLevelThresholdsDBFS.map {
+        max(1, Int((32_767.0 * pow(10, Double($0) / 20)).rounded()))
+    }
 
     private var recentSamples: [Int16] = []
     private var lastAudioUptime: TimeInterval?
+    private var sessionSampleCount = 0
+    private var sessionPeak = 0
+    private var sessionSquareSum = 0.0
+    private var sessionAboveCounts = [Int](repeating: 0, count: sessionLevelThresholdsDBFS.count)
 
     mutating func reset() {
         recentSamples.removeAll(keepingCapacity: true)
         lastAudioUptime = nil
+        sessionSampleCount = 0
+        sessionPeak = 0
+        sessionSquareSum = 0
+        sessionAboveCounts = [Int](repeating: 0, count: Self.sessionLevelThresholdsDBFS.count)
     }
 
     mutating func append(_ samples: [Int16], at uptime: TimeInterval) {
         guard !samples.isEmpty else { return }
         lastAudioUptime = uptime
+        accumulateSessionMetrics(samples)
         if samples.count >= Self.maximumSampleCount {
             recentSamples = Array(samples.suffix(Self.maximumSampleCount))
             return
@@ -565,12 +660,33 @@ struct BluetoothVoiceTailDiagnostics {
         recentSamples.append(contentsOf: samples)
     }
 
+    private mutating func accumulateSessionMetrics(_ samples: [Int16]) {
+        sessionSampleCount += samples.count
+        for sample in samples {
+            let magnitude = abs(Int(sample))
+            if magnitude > sessionPeak { sessionPeak = magnitude }
+            let value = Double(sample)
+            sessionSquareSum += value * value
+            for (index, threshold) in Self.sessionLevelThresholdMagnitudes.enumerated()
+            where magnitude >= threshold {
+                sessionAboveCounts[index] += 1
+            }
+        }
+    }
+
     func snapshot(at stopUptime: TimeInterval) -> BluetoothVoiceTailSnapshot {
         var metrics = WatchBluetoothAudioSignalMetrics()
         metrics.append(recentSamples)
         let finalWindowSamples = Array(recentSamples.suffix(Self.sampleRate / 10))
         var finalWindowMetrics = WatchBluetoothAudioSignalMetrics()
         finalWindowMetrics.append(finalWindowSamples)
+        let sessionRMS = sessionSampleCount > 0
+            ? Int((sessionSquareSum / Double(sessionSampleCount)).squareRoot().rounded())
+            : 0
+        let sessionPercents = sessionAboveCounts.map { count -> Double in
+            guard sessionSampleCount > 0 else { return 0 }
+            return Double(count) / Double(sessionSampleCount) * 100
+        }
         return BluetoothVoiceTailSnapshot(
             sampleCount: metrics.sampleCount,
             durationMilliseconds: metrics.sampleCount * 1_000 / Self.sampleRate,
@@ -585,8 +701,18 @@ struct BluetoothVoiceTailDiagnostics {
             finalWindowRMS: finalWindowMetrics.rms,
             lastAudioAgeMilliseconds: lastAudioUptime.map {
                 max(0, Int(((stopUptime - $0) * 1_000).rounded()))
-            }
+            },
+            sessionSampleCount: sessionSampleCount,
+            sessionPeak: sessionPeak,
+            sessionRMS: sessionRMS,
+            sessionLevelPercents: sessionPercents
         )
+    }
+
+    /// 把 16 bit 幅度换算成 dBFS 文本，供日志直接判读。
+    static func decibelsText(_ magnitude: Int) -> String {
+        guard magnitude > 0 else { return "none" }
+        return String(format: "%.1f", 20 * log10(Double(magnitude) / Double(Int16.max)))
     }
 }
 
@@ -1265,6 +1391,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var hidVerificationRecoveryAttempt = 0
     private var hidMappingRecoveryVerificationPending = false
     private var hidMappingRecoveryGeneration: UInt64 = 0
+    private var voiceWakeRecoveryWorkItem: DispatchWorkItem?
+    private var voiceWakeRecoveryAttempt = 0
+    private var voiceWakeRecoveryGeneration: UInt64 = 0
     private let audioPreparationQueue = DispatchQueue(label: "RemoteMic.audioPreparation", qos: .userInitiated)
     private var audioConfigurationGeneration: UInt64 = 0
     private var audioStartupGeneration: UInt64 = 0
@@ -1995,6 +2124,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         started = false
         onboardingAudioPreparationActive = false
         cancelHIDMappingRecovery(reason: "app_stop")
+        cancelVoiceFunctionMappingWakeRecovery(reason: "app_stop")
         completedUpdateHIDRecoveryWorkItem?.cancel()
         completedUpdateHIDRecoveryWorkItem = nil
         audioStartupGeneration &+= 1
@@ -3520,6 +3650,18 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 "mobile_voice=\(activeMobileVoiceSource != nil) " +
                 "test_tone=\(isPlayingTestTone) audio_ready=\(isAudioOutputReady)"
         )
+        // 唤醒补写不放在 `changed` 之后：即使本次没有观察到配对的睡眠事件，
+        // 系统唤醒本身仍会让 HID 服务重新附着，语音键映射同样需要写回。
+        if VoiceFunctionMappingWakeRecoveryPolicy.shouldSchedule(
+            event: event,
+            started: started,
+            customMappingEnabled: settings.customMappingEnabled,
+            displayAsleep: CGDisplayIsAsleep(CGMainDisplayID()) != 0
+        ) {
+            scheduleVoiceFunctionMappingWakeRecovery()
+        } else if event.isSuspending {
+            cancelVoiceFunctionMappingWakeRecovery(reason: event.rawValue)
+        }
         guard started, changed else { return }
         if event.isSuspending { macMicrophoneSession.stop(failure: .interrupted) }
         setBluetoothSystemSuspended(
@@ -4537,6 +4679,97 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         hidMappingRecoveryAttempt = 0
         AppLogger.shared.write(
             "HID MAPPING RECOVERY cancelled reason=\(reason) attempts=\(attempts)"
+        )
+    }
+
+    /// 唤醒后直接补写语音键映射，不等蓝牙桥跃迁。
+    ///
+    /// 只做映射这一件事，不重建 HID 监视、不重启 Siri Remote / Chromecast：
+    /// 唤醒时蓝牙可能还在恢复，重建监视只会增加 `HID START` 重复注册的风险。
+    ///
+    /// 四次尝试全部执行，不因某一次写入成功提前停止：唤醒初期可能先枚举到睡眠前的
+    /// 旧服务，写入"成功"后系统才重建出真正在用的服务；提前停止会漏掉后者。
+    private func scheduleVoiceFunctionMappingWakeRecovery() {
+        guard voiceWakeRecoveryWorkItem == nil else { return }
+        guard let delay = VoiceFunctionMappingWakeRecoveryPolicy.retryDelay(
+            forAttempt: voiceWakeRecoveryAttempt,
+            started: started
+        ) else {
+            if started, voiceWakeRecoveryAttempt >= VoiceFunctionMappingWakeRecoveryPolicy.retryDelays.count {
+                AppLogger.shared.write(
+                    "VOICE FN MAPPING wake_recovery phase=exhausted attempts=\(voiceWakeRecoveryAttempt)"
+                )
+            }
+            return
+        }
+        let attempt = voiceWakeRecoveryAttempt + 1
+        voiceWakeRecoveryAttempt = attempt
+        voiceWakeRecoveryGeneration &+= 1
+        let generation = voiceWakeRecoveryGeneration
+        let workItem = DispatchWorkItem { [weak self] in
+            guard let self, self.voiceWakeRecoveryGeneration == generation else { return }
+            self.voiceWakeRecoveryWorkItem = nil
+            guard self.started,
+                  self.settings.customMappingEnabled,
+                  !self.systemAudioSuspensionState.isSuspended
+            else {
+                self.cancelVoiceFunctionMappingWakeRecovery(reason: "conditions_changed")
+                return
+            }
+            // 语音进行中改写 `UserKeyMapping` 可能打断已经按住的 Fn；
+            // 这一次按下也来不及补救，直接放弃整条补写链。
+            guard !self.isStreaming, !self.bluetoothVoiceActive, !self.voiceKeyLatch.isHeld else {
+                self.cancelVoiceFunctionMappingWakeRecovery(reason: "voice_active")
+                return
+            }
+            let applied = self.applyVoiceFunctionMappingAfterWake()
+            AppLogger.shared.write(
+                "VOICE FN MAPPING wake_recovery phase=applied attempt=\(attempt) " +
+                    "result=\(applied ? "write_observed" : "not_applied") " +
+                    "mode=\(self.settings.voiceKeyMode.rawValue) " +
+                    "matched=\(self.voiceFunctionMapper.matchedServiceCount) native_delivery=unknown"
+            )
+            if self.voiceWakeRecoveryAttempt < VoiceFunctionMappingWakeRecoveryPolicy.retryDelays.count {
+                self.scheduleVoiceFunctionMappingWakeRecovery()
+            } else {
+                self.voiceWakeRecoveryAttempt = 0
+                AppLogger.shared.write(
+                    "VOICE FN MAPPING wake_recovery phase=completed attempts=\(attempt) " +
+                        "last_result=\(applied ? "write_observed" : "not_applied")"
+                )
+            }
+        }
+        voiceWakeRecoveryWorkItem = workItem
+        AppLogger.shared.write(
+            "VOICE FN MAPPING wake_recovery phase=scheduled attempt=\(attempt) " +
+                "delay_ms=\(Int(delay * 1_000))"
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: workItem)
+    }
+
+    private func applyVoiceFunctionMappingAfterWake() -> Bool {
+        // 与 `applyHIDSettings` 的模式判定保持一致：Fn 点按模式需要中和物理按键，
+        // 非 Fn 模式同样中和后由软件注入。
+        let neutralize = settings.voiceKeyMode != .function || settings.voiceFnTapModeEnabled
+        // 只写语音键映射，不走 `applyVoiceFunctionMapping`：后者还会重建原生键
+        // 中和并在失败时排一整套 `applyHIDSettings` 重试，唤醒期间不需要。
+        voiceFunctionMapper.apply(
+            suppressPowerKey: false,
+            neutralizeVoiceKey: neutralize,
+            preservePowerKeyMapping: true
+        )
+        return voiceFunctionMapper.isApplied
+    }
+
+    private func cancelVoiceFunctionMappingWakeRecovery(reason: String) {
+        guard voiceWakeRecoveryWorkItem != nil || voiceWakeRecoveryAttempt > 0 else { return }
+        let attempts = voiceWakeRecoveryAttempt
+        voiceWakeRecoveryGeneration &+= 1
+        voiceWakeRecoveryWorkItem?.cancel()
+        voiceWakeRecoveryWorkItem = nil
+        voiceWakeRecoveryAttempt = 0
+        AppLogger.shared.write(
+            "VOICE FN MAPPING wake_recovery phase=cancelled reason=\(reason) attempts=\(attempts)"
         )
     }
 
@@ -7617,8 +7850,12 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         switch state {
         case .stopped:
             return ("stopped", "stopped", "bridge_stopped")
-        case .bluetoothUnavailable:
-            return ("failed", "unavailable", "bluetooth_unavailable")
+        case .bluetoothUnavailable(let message):
+            return (
+                "failed",
+                "unavailable",
+                BluetoothUnavailablePublicReason.reason(forStatusKey: message.key)
+            )
         case .scanning:
             return ("started", "pending", "scanning")
         case .connecting:
@@ -7879,12 +8116,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         activeBluetoothVoiceDiagnostic = diagnostic
         loggedBluetoothVoiceAudioDeviceIdentifier = nil
         bluetoothVoiceActive = true
+        var voiceKeyFailure: VoiceKeyPressFailure?
         guard updateVoiceKeyState(
             streaming: true,
             forceSoftware: replayReleasedVoiceKey && !settings.voiceFnTapModeEnabled,
             owner: .bluetooth,
-            audioDiagnostic: diagnostic
+            audioDiagnostic: diagnostic,
+            failureSink: { voiceKeyFailure = $0 }
         ) else {
+            let publicReason = voiceKeyFailure?.rawValue ?? "voice_key_press_failed"
             if bridge.audioDiagnostics === diagnostic { _ = bridge.requestMicrophoneClose() }
             cancelVoiceSessionWarningTracking()
             voiceLimitCountdown.end(reason: "voice_key_press_failed")
@@ -7892,18 +8132,19 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             activeBluetoothVoiceDeviceIdentifier = nil
             activeBluetoothVoiceDiagnostic = nil
             pendingBluetoothVoiceStartIdentifier = nil
-            cancelPendingBluetoothVoiceAudio(reason: "voice_key_press_failed")
+            cancelPendingBluetoothVoiceAudio(reason: publicReason)
             pendingBluetoothVoiceStopReason = nil
-            diagnostic.rejectStart(reason: "voice_key_press_failed")
+            diagnostic.rejectStart(reason: publicReason)
             AppLogger.shared.write(
-                "ATVV STREAM rejected reason=voice_key mode=\(settings.voiceKeyMode.rawValue)"
+                "ATVV STREAM rejected reason=voice_key detail=\(publicReason) " +
+                    "mode=\(settings.voiceKeyMode.rawValue)"
             )
             recordPublicDiagnosticEvent(
                 component: "voice",
                 action: "session",
                 phase: "rejected",
                 result: "failed",
-                reason: "voice_key_press_failed",
+                reason: publicReason,
                 source: "bluetooth",
                 remoteModelFamily: "xiaomi"
             )
@@ -8122,7 +8363,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 "final_window_samples=\(tailSnapshot.finalWindowSampleCount) " +
                 "final_window_nonzero=\(tailSnapshot.finalWindowNonZeroSampleCount) " +
                 "final_window_peak=\(tailSnapshot.finalWindowPeak) " +
-                "final_window_rms=\(tailSnapshot.finalWindowRMS)"
+                "final_window_rms=\(tailSnapshot.finalWindowRMS) " +
+                "session_samples=\(tailSnapshot.sessionSampleCount) " +
+                "session_peak_dbfs=\(BluetoothVoiceTailDiagnostics.decibelsText(tailSnapshot.sessionPeak)) " +
+                "session_rms_dbfs=\(BluetoothVoiceTailDiagnostics.decibelsText(tailSnapshot.sessionRMS)) " +
+                "session_level_pct_above=" +
+                zip(
+                    BluetoothVoiceTailDiagnostics.sessionLevelThresholdsDBFS,
+                    tailSnapshot.sessionLevelPercents
+                ).map { "\($0):\(String(format: "%.1f", $1))" }.joined(separator: ",")
         )
         audioOutput.logWhenPendingVoiceAudioDrains(
             context: "trace=\(traceID) model=\(bluetoothVoiceTraceModel.rawValue)"
@@ -11456,7 +11705,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         streaming: Bool,
         forceSoftware: Bool,
         owner: VoiceFunctionKeyLatch.Owner,
-        audioDiagnostic: ATVVAudioDiagnostics? = nil
+        audioDiagnostic: ATVVAudioDiagnostics? = nil,
+        failureSink: ((VoiceKeyPressFailure) -> Void)? = nil
     ) -> Bool {
         let keyDiagnostic = audioDiagnostic ?? (streaming ? nil : heldSoftwareVoiceKeyDiagnostic)
         let edge = streaming ? "down" : "up"
@@ -11475,6 +11725,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             AppLogger.shared.write(
                 "VOICE KEY start_rejected reason=pending_down owner=\(owner)"
             )
+            failureSink?(.pendingDown)
             return false
         }
         guard let transition = voiceKeyLatch.transition(
@@ -11501,6 +11752,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 AppLogger.shared.write(
                     "VOICE INPUT source_prepare_failed mode=\(mode.rawValue)"
                 )
+                failureSink?(.sourcePrepare)
                 return false
             }
         }
@@ -11531,6 +11783,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             AppLogger.shared.write(
                 "VOICE KEY \(mode.rawValue) \(shouldHold ? "DOWN" : "UP") failed"
             )
+            // `CGEvent` 构造几乎不会失败；这里返回 false 基本等价于辅助功能没生效。
+            failureSink?(KeyboardInjector.isAccessibilityTrusted ? .injectFailed : .injectDenied)
             return false
         }
         keyDiagnostic?.softwareKey(edge: edge, mode: mode.rawValue, result: "event_submitted")
