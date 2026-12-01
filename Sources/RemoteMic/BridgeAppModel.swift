@@ -1241,6 +1241,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private let chromecastAppSwitcher = ChromecastAppSwitcher()
     /// 手机、手表与 Web 遥控共用同一套切换器语义；日志与 Chromecast 分开。
     private let mobileAppSwitcher = ChromecastAppSwitcher(logScope: "MOBILE REMOTE")
+    /// 临时切换方案的遥控器选择会话。只存在于内存，App 退出即结束。
+    private let temporaryProfilePicker = TemporaryProfilePickerController()
     private var chromecastButtonGestureRecognizer = RemoteButtonGestureRecognizer()
     private var chromecastDoubleClickTimers: [RemoteButton: DispatchSourceTimer] = [:]
     private var chromecastLongPressTimers: [RemoteButton: DispatchSourceTimer] = [:]
@@ -1444,9 +1446,11 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         settings.onInteractionModeChanged = { [weak self] device in
             self?.cancelButtonMappingInteractions(device: device)
+            self?.temporaryProfilePicker.cancel(reason: "device_changed")
         }
         macroFeature.attachBindings(to: settings) { [weak self] device in
             self?.cancelButtonMappingInteractions(device: device)
+            self?.pruneTemporaryProfileOverrides()
         }
         membershipAccessCancellable = membershipFeature.$buttonProfilesAccessDecision
             .removeDuplicates()
@@ -1931,6 +1935,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self.discoveryHIDMonitor?.cancelConfiguredInteractions(reason: "environment_changed")
                 if event.name != NSWorkspace.didActivateApplicationNotification {
                     self.chromecastAppSwitcher.cancel(reason: "environment_changed")
+                } else {
+                    // 选择框锁定的是打开时的前台 APP；前台一变就取消，
+                    // 避免把临时方案套到另一个 APP 上。
+                    self.temporaryProfilePicker.cancel(reason: "frontmost_changed")
                 }
             })
         }
@@ -1975,6 +1983,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         macMicrophoneVoiceKeyMonitor.stop()
         macMicrophoneSession.shutdown()
         membershipFeature.closeCommonPhrases(reason: "app_stop")
+        temporaryProfilePicker.cancel(reason: "app_stop")
         privateFeature.stop()
         macroFeature.stop()
         preferredInputSourceMonitor.stop()
@@ -4638,7 +4647,13 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         device: UUID?,
         button: RemoteButton
     ) -> (single: ConfiguredButtonAction, long: ConfiguredButtonAction) {
-        let scheme = macroFeature.activeMappingProfileID(device: device)
+        // 临时方案同样接管「按住执行」的解析，否则临时换方案后按住仍是旧方案的动作。
+        let scheme: UUID?
+        if let temporary = settings.frontmostTemporaryProfileOverride {
+            scheme = temporary.mappingProfileID
+        } else {
+            scheme = macroFeature.activeMappingProfileID(device: device)
+        }
         func resolve(_ trigger: ButtonTrigger) -> ConfiguredButtonAction {
             if let scheme, let binding = macroFeature.profileBinding(
                 device: device, profile: scheme, button: button, trigger: trigger
@@ -4800,7 +4815,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 ) == true
             },
             hasOverrideBinding: { [weak self] profileID, button, trigger in
-                self?.macroFeature.hasActiveBinding(
+                guard let self, self.settings.frontmostTemporaryProfileOverride == nil else {
+                    return false
+                }
+                return self.macroFeature.hasActiveBinding(
                     profileID: profileID,
                     button: button,
                     trigger: trigger
@@ -4819,6 +4837,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             )
         }
         monitor.claimsRuntimeButton = { [weak self] profileID, button in
+            self?.temporaryProfilePicker.isActive == true ||
             self?.claimsButtonGestureLearning(profileID: profileID) == true ||
             self?.membershipFeature.claimsCommonPhrase(
                 button: button.rawValue,
@@ -4826,6 +4845,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             ) == true
         }
         monitor.onRuntimeButton = { [weak self] profileID, button, phase, timestampMilliseconds in
+            if self?.temporaryProfilePicker.handle(button: button, phase: phase) == true {
+                return true
+            }
             if self?.handleButtonGestureLearning(
                 phase,
                 button: button,
@@ -6319,6 +6341,8 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         appleRemoteActiveButtons[device] = buttons
         refreshAppleRemoteActiveButtons()
+
+        if temporaryProfilePicker.handle(button: button, phase: phase) { return }
 
         if OnboardingControlValidationPolicy.suppressConfiguredActions(
             at: settings.onboardingStep,
@@ -9176,6 +9200,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         source: UsageEventSource,
         phraseSource: String? = nil
     ) -> Bool {
+        if temporaryProfilePicker.handle(button: button, phase: phase) { return true }
         if phase == .press && source == .nearbyPhone && !membershipFeature.canStartCompanionConnection {
             disablePhoneRemoteConnection()
             return false
@@ -9326,6 +9351,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         trigger: ButtonTrigger,
         source: String = "host_action"
     ) -> Bool {
+        // 临时方案接管当前前台 APP 时，私有组件里的全局「当前生效方案」
+        // （含旧组合动作绑定）必须整体让位；动作改由宿主按临时方案解析。
+        guard settings.frontmostTemporaryProfileOverride == nil else { return false }
         // APP 指定方案只覆盖它有显式动作的手势；未覆盖的手势继续继承全局
         // 「当前生效方案」，包括旧组件里的组合动作绑定。
         guard !settings.applicationAssignedProfileHasBinding(for: button, trigger: trigger)
@@ -10118,9 +10146,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         "hid:\(profileID?.uuidString ?? "unassigned")"
     }
 
-    private func cancelPendingCommonPhraseButtonActions() {
-        cancelConfiguredButtonInteractions(reason: "common_phrases_opened")
-        mobileAppSwitcher.cancel(reason: "common_phrases_opened")
+    private func cancelPendingCommonPhraseButtonActions(reason: String = "common_phrases_opened") {
+        cancelConfiguredButtonInteractions(reason: reason)
+        mobileAppSwitcher.cancel(reason: reason)
         hidMonitors.values.forEach { $0.cancelPendingButtonActions() }
         discoveryHIDMonitor?.cancelPendingButtonActions()
         appleRemoteDoubleClickTimers.values.forEach { $0.cancel() }
@@ -10135,9 +10163,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         chromecastLongPressTimers.values.forEach { $0.cancel() }
         chromecastLongPressTimers.removeAll()
         chromecastButtonGestureRecognizer.reset()
-        chromecastAppSwitcher.cancel(reason: "common_phrases_opened")
+        chromecastAppSwitcher.cancel(reason: reason)
         if appleRemoteAppSwitcherSession.isActive {
-            finishAppleRemoteAppSwitcher(reason: "common_phrases_opened", confirmed: false)
+            finishAppleRemoteAppSwitcher(reason: reason, confirmed: false)
         }
     }
 
@@ -10147,6 +10175,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             cancelPendingCommonPhraseButtonActions()
             return membershipFeature.openCommonPhrases(source: source)
         }
+        if action == .temporaryProfileSwitch {
+            return presentTemporaryProfilePicker(source: source)
+        }
         guard action == .toggleLongRecording else { return false }
         guard action.isEnabled(
             experimentalContinuousRecordingEnabled: settings.experimentalContinuousRecordingEnabled
@@ -10155,6 +10186,103 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return false
         }
         return toggleLongRecording()
+    }
+
+    /// 打开「临时切换方案」选择框。目标 APP 在打开那一刻锁定：
+    /// 选择期间如果前台变化，直接取消，不会把方案套到别的 APP 上。
+    @discardableResult
+    private func presentTemporaryProfilePicker(source: String) -> Bool {
+        guard settings.customMappingEnabled else {
+            AppLogger.shared.write("TEMP PROFILE rejected reason=custom_mapping_disabled")
+            return false
+        }
+        guard let application = NSWorkspace.shared.frontmostApplication,
+              let bundleIdentifier = application.bundleIdentifier,
+              !bundleIdentifier.isEmpty
+        else {
+            AppLogger.shared.write("TEMP PROFILE rejected reason=no_frontmost_application")
+            return false
+        }
+        if temporaryProfilePicker.isActive {
+            AppLogger.shared.write("TEMP PROFILE ignored reason=already_active")
+            return true
+        }
+        let device = settings.selectedRemoteProfileID
+        let profiles = macroFeature.applicationSchemeProfiles(device: device)
+        let customProfiles = profiles.filter { !$0.isDefault }
+        guard !customProfiles.isEmpty else {
+            AppLogger.shared.write("TEMP PROFILE rejected reason=no_profiles")
+            return false
+        }
+        let localization = LocalizationStore(settings: settings)
+        var items: [TemporaryProfilePickerItem] = []
+        if let defaultProfile = profiles.first(where: \.isDefault) {
+            items.append(
+                TemporaryProfilePickerItem(
+                    profileID: defaultProfile.id,
+                    title: defaultProfile.name,
+                    isDefault: true
+                )
+            )
+        } else {
+            items.append(
+                .defaultProfile(title: localization.text("application_profile.default"))
+            )
+        }
+        items.append(contentsOf: customProfiles.map {
+            TemporaryProfilePickerItem(profileID: $0.id, title: $0.name)
+        })
+
+        let highlightedProfileID = settings.activeAssignedMappingProfileID(
+            bundleIdentifier: bundleIdentifier
+        ) ?? macroFeature.activeMappingProfileID(device: device)
+        let applicationName = application.localizedName ?? bundleIdentifier
+        cancelPendingCommonPhraseButtonActions(reason: "temporary_profile_picker_opened")
+        let openedAt = Date()
+
+        temporaryProfilePicker.present(
+            applicationName: applicationName,
+            bundleIdentifier: bundleIdentifier,
+            items: items,
+            highlightedProfileID: highlightedProfileID,
+            title: localization.text("temporary_profile.title"),
+            hint: localization.text("temporary_profile.hint"),
+            onConfirm: { [weak self] item in
+                guard let self else { return }
+                let override = TemporaryProfileOverride(
+                    bundleIdentifier: bundleIdentifier,
+                    applicationName: applicationName,
+                    mappingProfileID: item.isDefault ? nil : item.profileID,
+                    createdAt: openedAt
+                )
+                self.settings.setTemporaryProfileOverride(override)
+                AppLogger.shared.write(
+                    "TEMP PROFILE applied scope=current_app profile=\(item.isDefault ? "default" : "custom")"
+                )
+            },
+            onCancel: { [weak self] reason in
+                self?.mousePointerMotion.stopAll(reason: "temporary_profile_picker")
+                AppLogger.shared.write("TEMP PROFILE cancelled reason=\(reason)")
+            }
+        )
+        mousePointerMotion.stopAll(reason: "temporary_profile_picker")
+        AppLogger.shared.write(
+            "TEMP PROFILE opened source=\(source) items=\(items.count) " +
+                "highlight=\(highlightedProfileID == nil ? "none" : "profile")"
+        )
+        return true
+    }
+
+    /// 方案列表变化后撤销悬空的临时覆盖。组件不可用时列表为空，
+    /// 不能据此清掉用户刚选的方案。
+    private func pruneTemporaryProfileOverrides() {
+        let profiles = macroFeature.applicationSchemeProfiles(
+            device: settings.selectedRemoteProfileID
+        )
+        guard !profiles.isEmpty else { return }
+        settings.pruneTemporaryProfileOverrides(valid: { id in
+            profiles.contains { $0.id == id }
+        })
     }
 
     private func toggleLongRecording() -> Bool {
@@ -12219,6 +12347,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         phase: RemoteButtonPhase,
         profileID: UUID
     ) {
+        if temporaryProfilePicker.handle(button: button, phase: phase) { return }
         let isSwitcherBinding = settings.action(for: button, profileID: profileID) == .appSwitcher
         if phase == .press && isSwitcherBinding {
             mousePointerMotion.stopAll(reason: "app_switcher")

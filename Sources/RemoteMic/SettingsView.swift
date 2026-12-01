@@ -7789,6 +7789,7 @@ struct SettingsView: View {
         case .volumeUp, .volumeDown, .volumeMute: return "speaker.wave.2"
         case .playPause, .previousCommandLeft, .nextCommandRight: return "play.circle"
         case .toggleLongRecording: return "record.circle"
+        case .temporaryProfileSwitch: return "rectangle.2.swap"
         default: return "keyboard"
         }
     }
