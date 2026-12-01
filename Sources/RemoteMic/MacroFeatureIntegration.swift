@@ -1080,13 +1080,22 @@ final class MacroFeatureIntegration: ObservableObject {
             self?.deviceScopedConfigurationReferences()
         }
         settings.interactionModeOverride = { [weak self, weak settings] _, button in
-            guard settings?.customMappingEnabled == true else { return nil }
+            guard settings?.customMappingEnabled == true,
+                  settings?.frontmostTemporaryProfileOverride == nil else { return nil }
             return self?.profileHoldMode(button: button)
         }
         settings.configuredActionOverride = { [weak self, weak settings] device, button, trigger in
             guard let settings, settings.customMappingEnabled else { return nil }
+            // 临时方案接管当前前台 APP 时，私有组件里的全局「当前生效方案」必须让位：
+            // 没被临时方案覆盖的手势继承基础映射，不能落回用户原来那套全局方案。
+            guard settings.frontmostTemporaryProfileOverride == nil else { return nil }
             return self?.profileBinding(device: device, button: button, trigger: trigger)
         }
+        settings.configuredActionOverrideIgnoringTemporaryOverride =
+            { [weak self, weak settings] device, button, trigger in
+                guard settings?.customMappingEnabled == true else { return nil }
+                return self?.profileBinding(device: device, button: button, trigger: trigger)
+            }
         #if canImport(SayAllMacroRemoteMic) && SAYALL_UNIFIED_BUTTON_CONFIGURATION
         feature.executionEvents.receive(on: DispatchQueue.main).sink { [weak self] event in
             AppLogger.shared.write("MACRO ACTION operation_id=\(event.0) phase=\(event.1) result=\(event.2) elapsed_ms=\(event.3)")

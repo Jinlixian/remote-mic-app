@@ -475,7 +475,14 @@ final class AppSettings: ObservableObject {
     }
 
     var configuredActionOverride: ((UUID?, RemoteButton, ButtonTrigger) -> ConfiguredButtonAction?)?
+    /// 与 `configuredActionOverride` 读取同一套全局当前生效方案，但不受临时方案
+    /// 让位规则影响；只用于让「临时切换方案」逃生动作在临时接管后仍能打开选择框。
+    var configuredActionOverrideIgnoringTemporaryOverride:
+        ((UUID?, RemoteButton, ButtonTrigger) -> ConfiguredButtonAction?)?
     var frontmostApplicationBundleIdentifier: (() -> String?)?
+    /// 运行期临时方案覆盖：bundle id → 临时选中的方案。只保存在内存，
+    /// 退出 App 即丢弃，不写 UserDefaults，重启后回到用户原来的方案。
+    @Published private(set) var temporaryProfileOverrides: [String: TemporaryProfileOverride] = [:]
     /// APP 指定方案的可用性判定，由宿主注入（方案列表属于私有按键方案组件）。
     var assignedMappingProfileApplicable: ((UUID) -> Bool)?
     /// 读取 APP 指定方案里某个手势的动作；未覆盖时返回 nil，由调用方继承基础映射。
@@ -2145,7 +2152,83 @@ final class AppSettings: ObservableObject {
         ) {
             return assigned
         }
+        // 临时方案接管时，全局「当前生效方案」必须让位：方案没覆盖的手势继承
+        // 基础映射，而不是回到用户原来那套全局方案。
+        if temporaryProfileOverride(bundleIdentifier: applicationBundleIdentifier) != nil {
+            let base = configuredBaseAction(
+                for: button,
+                trigger: trigger,
+                profileID: profileID
+            ).normalizedForExecution
+            // 逃生口：只要临时方案没覆盖这个手势，而用户在临时切换之前把同一个手势
+            // 绑成了「临时切换方案」，就继续执行该动作，保证还能再次打开选择框。
+            // 只放行这一个动作；原来方案里的其它动作仍然让位。
+            if RemoteButton.profileScopeDisplayOrder.contains(button),
+               ApplicationButtonBindingScope.triggers.contains(trigger) {
+                if let originalProfileID = originalApplicationMappingProfileID(
+                    bundleIdentifier: applicationBundleIdentifier
+                ) {
+                    if assignedMappingProfileAction?(originalProfileID, button, trigger)?.action
+                        == .temporaryProfileSwitch {
+                        return ConfiguredButtonAction(action: .temporaryProfileSwitch, shortcut: nil)
+                    }
+                } else if configuredActionOverrideIgnoringTemporaryOverride?(
+                    profileID, button, trigger
+                )?.action == .temporaryProfileSwitch {
+                    return ConfiguredButtonAction(action: .temporaryProfileSwitch, shortcut: nil)
+                }
+            }
+            return base
+        }
         return configuredGlobalAction(for: button, trigger: trigger, profileID: profileID)
+    }
+
+    /// APP 原本指定、且当前可用的方案 ID，忽略临时覆盖。
+    private func originalApplicationMappingProfileID(bundleIdentifier: String?) -> UUID? {
+        guard let bundleIdentifier,
+              let profile = customApplicationProfiles.first(where: {
+                  $0.bundleIdentifier == bundleIdentifier
+              }),
+              let mappingProfileID = profile.mappingProfileID,
+              assignedMappingProfileApplicable?(mappingProfileID) == true
+        else { return nil }
+        return mappingProfileID
+    }
+
+    /// 当前前台 APP 正在生效的临时方案（没有则为 nil）。
+    var frontmostTemporaryProfileOverride: TemporaryProfileOverride? {
+        temporaryProfileOverride(
+            bundleIdentifier: frontmostApplicationBundleIdentifier?()
+        )
+    }
+
+    func temporaryProfileOverride(bundleIdentifier: String?) -> TemporaryProfileOverride? {
+        guard let bundleIdentifier, !bundleIdentifier.isEmpty else { return nil }
+        return temporaryProfileOverrides[bundleIdentifier]
+    }
+
+    /// 记录一次临时方案选择。只改内存，不落盘；同一个 APP 再次选择时直接替换。
+    func setTemporaryProfileOverride(_ override: TemporaryProfileOverride) {
+        guard !override.bundleIdentifier.isEmpty else { return }
+        temporaryProfileOverrides[override.bundleIdentifier] = override
+    }
+
+    /// 结束某个 APP 的临时方案（方案被删除或因设备切换不可用时使用）。
+    func clearTemporaryProfileOverride(bundleIdentifier: String?) {
+        guard let bundleIdentifier else { return }
+        temporaryProfileOverrides.removeValue(forKey: bundleIdentifier)
+    }
+
+    /// 临时覆盖引用的方案如果已经不在当前遥控器可用列表里，必须撤销，
+    /// 不能把一个悬空 ID 继续当成“生效方案”。
+    func pruneTemporaryProfileOverrides(valid: (UUID) -> Bool) {
+        let invalid = temporaryProfileOverrides.filter { _, override in
+            guard let profileID = override.mappingProfileID else { return false }
+            return !valid(profileID)
+        }.map(\.key)
+        for bundleIdentifier in invalid {
+            temporaryProfileOverrides.removeValue(forKey: bundleIdentifier)
+        }
     }
 
     /// 当前前台 APP 是否指定了一套可用的键位方案。命中时全局「当前生效方案」
@@ -2157,9 +2240,15 @@ final class AppSettings: ObservableObject {
     }
 
     func activeAssignedMappingProfileID(bundleIdentifier: String?) -> UUID? {
-        guard customMappingEnabled,
-              let bundleIdentifier,
-              let profile = customApplicationProfiles.first(where: {
+        guard customMappingEnabled, let bundleIdentifier else { return nil }
+        // 临时方案优先于 APP 原来指定的方案，两者都只替代全局当前生效方案。
+        if let override = temporaryProfileOverride(bundleIdentifier: bundleIdentifier) {
+            guard let mappingProfileID = override.mappingProfileID else { return nil }
+            return assignedMappingProfileApplicable?(mappingProfileID) == true
+                ? mappingProfileID
+                : nil
+        }
+        guard let profile = customApplicationProfiles.first(where: {
                   $0.bundleIdentifier == bundleIdentifier
               }),
               let mappingProfileID = profile.mappingProfileID,

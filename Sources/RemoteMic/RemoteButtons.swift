@@ -1184,6 +1184,9 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     case openCustomApplication
     case toggleLongRecording
     case openCommonPhrases
+    /// 临时切换方案：弹出方案选择框，确认后对当前前台 APP 临时生效，
+    /// 退出 App 即恢复原来的方案（不写入任何持久化配置）。
+    case temporaryProfileSwitch
     case openRemoteMic
     case openCodex
     case openWorkBuddy
@@ -1265,6 +1268,7 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
         case .focusInput: return localization.text("action.focus_input")
         case .openCustomApplication: return localization.text("action.open_custom_application")
         case .openCommonPhrases: return localization.text("action.open_common_phrases")
+        case .temporaryProfileSwitch: return localization.text("action.temporary_profile_switch")
         case .toggleLongRecording: return localization.text("action.toggle_long_recording")
         case .openRemoteMic: return localization.text("action.open_remote_mic")
         case .openCodex: return localization.text("action.open_codex")
@@ -1453,6 +1457,8 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
             return .combinations
         case .openCommonPhrases:
             return .commonPhrases
+        case .temporaryProfileSwitch:
+            return .custom
         case .openCustomApplication:
             return .applications
         case .openRemoteMic, .openCodex, .openWorkBuddy, .openClaude, .openCmux, .openWeChat, .openCursor,
@@ -1532,7 +1538,8 @@ enum ButtonAction: String, CaseIterable, Codable, Identifiable {
     }
 
     var isAppInternal: Bool {
-        self == .toggleLongRecording || self == .openCommonPhrases
+        self == .toggleLongRecording || self == .openCommonPhrases ||
+            self == .temporaryProfileSwitch
     }
 
     func isEnabled(experimentalContinuousRecordingEnabled: Bool) -> Bool {
