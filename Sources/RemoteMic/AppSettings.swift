@@ -319,7 +319,6 @@ final class AppSettings: ObservableObject {
         static let outputVolumePercent = "outputVolumePercent"
         static let selectedAudioDeviceUID = "selectedAudioDeviceUID"
         static let voiceKeyAutoSwitchInputDevice = "voiceKeyAutoSwitchInputDevice"
-        static let lastUserSelectedInputDeviceUID = "lastUserSelectedInputDeviceUID"
         static let lastKnownAudioDeviceUID = "lastKnownAudioDeviceUID"
         static let customMappingEnabled = "customMappingEnabled"
         static let legacyExclusiveHID = "exclusiveHID"
@@ -469,10 +468,6 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(voiceKeyAutoSwitchInputDevice, forKey: Keys.voiceKeyAutoSwitchInputDevice) }
     }
 
-    var lastUserSelectedInputDeviceUID: String? {
-        get { defaults.string(forKey: Keys.lastUserSelectedInputDeviceUID) }
-        set { defaults.set(newValue, forKey: Keys.lastUserSelectedInputDeviceUID) }
-    }
     private(set) var lastKnownAudioDeviceUID: String
 
     @Published var customMappingEnabled: Bool {
