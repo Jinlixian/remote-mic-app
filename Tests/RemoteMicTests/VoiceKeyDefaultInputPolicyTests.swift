@@ -173,4 +173,56 @@ struct VoiceKeyDefaultInputPolicyTests {
         #expect(currentDevice.uid == miRemote.uid)
         #expect(coordinator.activeBorrow != nil)
     }
+    /// 松开语音键后必须回到按下前的那个设备，耳机/内置都算，不能“回到某个合理候选”。
+    @Test func coordinatorRestoresTheExactOriginalBluetoothHeadset() {
+        let airPods = AudioDeviceInfo(id: 5, uid: "AirPods_UID", name: "lixian的AirPods")
+        var currentDevice = airPods
+        var setCalls: [String] = []
+
+        let coordinator = VoiceKeyDefaultInputCoordinator(
+            isEnabled: { true },
+            selectedAudioDeviceUID: { self.miRemote.uid },
+            defaultInputDevice: { currentDevice },
+            availableInputDevices: { [airPods, self.k33Mic, self.miRemote] },
+            setDefaultInputDevice: { device in
+                currentDevice = device
+                setCalls.append(device.uid)
+                return noErr
+            },
+            log: { _ in },
+            mainQueueAsyncAfter: { _, block in block() }
+        )
+
+        coordinator.borrowInputDeviceIfNeeded(sessionID: UUID())
+        #expect(currentDevice.uid == miRemote.uid)
+
+        coordinator.forceRestoreImmediate(reason: "voice_session_ended")
+
+        #expect(setCalls == [miRemote.uid, airPods.uid])
+        #expect(currentDevice.uid == airPods.uid)
+        #expect(coordinator.activeBorrow == nil)
+    }
+
+    /// 空闲回退/恢复那一套必须彻底移除，否则会把用户选回的真实麦克风再改回虚拟设备。
+    @Test func idleFallbackMachineryIsGone() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let model = try String(
+            contentsOf: root.appendingPathComponent("Sources/RemoteMic/BridgeAppModel.swift"),
+            encoding: .utf8
+        )
+        let audioOutput = try String(
+            contentsOf: root.appendingPathComponent("Sources/RemoteMic/AudioOutput.swift"),
+            encoding: .utf8
+        )
+        #expect(!model.contains("switchDefaultInputToFallbackIfNeeded"))
+        #expect(!model.contains("restoreManagedDefaultInputIfAppropriate"))
+        #expect(!model.contains("managedDefaultInputTransition"))
+        #expect(!model.contains("rememberCurrentUserInputDeviceIfNeeded"))
+        #expect(!audioOutput.contains("DefaultInputFallbackPolicy"))
+        #expect(!audioOutput.contains("preferredFallbackInput"))
+    }
+
 }
