@@ -1300,4 +1300,85 @@ struct VirtualAudioConnectionLifecycleTests {
         #expect(!duplicateWake)
     }
 
+    @Test func fallbackPrefersBuiltInInputAndExcludesVirtualDevice() {
+        let virtual = AudioDeviceInfo(id: 1, uid: "virtual", name: "MiRemoteV 2ch")
+        let usb = AudioDeviceInfo(id: 2, uid: "usb", name: "USB Microphone")
+        let builtIn = AudioDeviceInfo(id: 3, uid: "built-in", name: "MacBook Microphone")
+
+        let fallback = DefaultInputFallbackPolicy.preferredFallback(
+            in: [virtual, usb, builtIn],
+            excludingUID: virtual.uid,
+            builtInDeviceIDs: [builtIn.id]
+        )
+
+        #expect(fallback == builtIn)
+    }
+
+    @Test func fallbackUsesAnotherInputWhenBuiltInInputIsUnavailable() {
+        let virtual = AudioDeviceInfo(id: 1, uid: "virtual", name: "MiRemoteV 2ch")
+        let usb = AudioDeviceInfo(id: 2, uid: "usb", name: "USB Microphone")
+
+        let fallback = DefaultInputFallbackPolicy.preferredFallback(
+            in: [virtual, usb],
+            excludingUID: virtual.uid,
+            builtInDeviceIDs: []
+        )
+
+        #expect(fallback == usb)
+    }
+
+    @Test func fallbackPrefersRememberedUserInputBeforeBuiltIn() {
+        let virtual = AudioDeviceInfo(id: 1, uid: "virtual", name: "MiRemoteV 2ch")
+        let builtIn = AudioDeviceInfo(id: 2, uid: "built-in", name: "MacBook Microphone")
+        let remembered = AudioDeviceInfo(id: 3, uid: "wave-xlr", name: "Elgato Wave XLR")
+        let fallback = DefaultInputFallbackPolicy.preferredFallback(
+            in: [virtual, builtIn, remembered],
+            excludingUID: virtual.uid,
+            builtInDeviceIDs: [builtIn.id],
+            preferredUID: remembered.uid
+        )
+        #expect(fallback == remembered)
+    }
+
+    @Test func reconnectRestoresOnlyTheFallbackManagedByTheApp() {
+        #expect(DefaultInputFallbackPolicy.shouldRestoreVirtualInput(
+            managedVirtualUID: "virtual",
+            selectedVirtualUID: "virtual",
+            managedFallbackUID: "built-in",
+            currentDefaultUID: "built-in"
+        ))
+        #expect(!DefaultInputFallbackPolicy.shouldRestoreVirtualInput(
+            managedVirtualUID: "virtual",
+            selectedVirtualUID: "virtual",
+            managedFallbackUID: "built-in",
+            currentDefaultUID: "usb-user-choice"
+        ))
+        #expect(!DefaultInputFallbackPolicy.shouldRestoreVirtualInput(
+            managedVirtualUID: "virtual",
+            selectedVirtualUID: "another-virtual",
+            managedFallbackUID: "built-in",
+            currentDefaultUID: "built-in"
+        ))
+    }
+
+    @Test func userChoiceDuringManagedFallbackIsRememberedAndClearsTheTransition() {
+        #expect(DefaultInputFallbackPolicy.observationDecision(
+            currentUID: "built-in-fallback",
+            selectedVirtualUID: "virtual",
+            managedFallbackUID: "built-in-fallback",
+            lastRememberedUID: "old-usb"
+        ) == .ignore)
+        #expect(DefaultInputFallbackPolicy.observationDecision(
+            currentUID: "new-wave-xlr",
+            selectedVirtualUID: "virtual",
+            managedFallbackUID: "built-in-fallback",
+            lastRememberedUID: "old-usb"
+        ) == .remember(uid: "new-wave-xlr", clearManagedTransition: true))
+        #expect(DefaultInputFallbackPolicy.observationDecision(
+            currentUID: "old-usb",
+            selectedVirtualUID: "virtual",
+            managedFallbackUID: "built-in-fallback",
+            lastRememberedUID: "old-usb"
+        ) == .clearManagedTransition)
+    }
 }

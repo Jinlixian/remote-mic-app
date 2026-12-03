@@ -771,6 +771,7 @@ struct SettingsView: View {
     private let sidebarAccountDisplayName: String?
 
     @State private var supplementalSettings = SupplementalSettingsIntegration()
+    @State private var supplementalPagesRevision = 0
     @State private var selectedSection: SettingsSection
     /// 「按键」页组合动作搜索框的焦点。⌘F 由宿主广播，这里只响应，
     /// 不改 `selectedSection` 或任何既有页面状态。
@@ -1050,6 +1051,9 @@ struct SettingsView: View {
             selectSidebarSection(section)
             settingsNavigation.consumeRequestedSection()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .sayAllSupplementalSettingsPagesDidChange)) { _ in
+            supplementalPagesRevision &+= 1
+        }
         .onChange(of: visibleSections) { sections in
             settingsNavigation.update(section: selectedSection, visible: sections)
         }
@@ -1180,10 +1184,7 @@ struct SettingsView: View {
             SettingsPageBehavior.sidebarTextWidth(
                 sidebarTitleString(section),
                 size: SettingsPageBehavior.sidebarRowFontSize
-            ) + (SettingsPageBehavior.showsUpdateBadge(
-                for: section,
-                hasUnseenUpdate: updateInformation.hasUnseenUpdate
-            ) ? 12 : 0)
+            ) + (showsSidebarBadge(for: section) ? 12 : 0)
         }
         return SettingsPageBehavior.sidebarWidth(
             headerTitleWidth: SettingsPageBehavior.sidebarHeaderTextWidth("SayAll"),
@@ -1263,7 +1264,18 @@ struct SettingsView: View {
     }
 
     private var supplementalPages: [SupplementalSettingsPage] {
-        supplementalSettings.pages(localeIdentifier: localization.locale.identifier)
+        _ = supplementalPagesRevision
+        return supplementalSettings.pages(localeIdentifier: localization.locale.identifier)
+    }
+
+    private func showsSupplementalBadge(for section: SettingsSection) -> Bool {
+        guard let id = section.supplementalID else { return false }
+        return supplementalPages.first { $0.id == id }?.showsBadge ?? false
+    }
+
+    private func showsSidebarBadge(for section: SettingsSection) -> Bool {
+        SettingsPageBehavior.showsUpdateBadge(for: section, hasUnseenUpdate: updateInformation.hasUnseenUpdate)
+            || showsSupplementalBadge(for: section)
     }
 
     private var visibleSections: [SettingsSection] {
@@ -1278,16 +1290,15 @@ struct SettingsView: View {
 
     private func sidebarButton(_ section: SettingsSection) -> some View {
         let isSelected = (selectedSection == .commonPhrases ? .mapping : selectedSection) == section
+        let showsBadge = showsSidebarBadge(for: section)
+        let showsSupplementalBadge = showsSupplementalBadge(for: section)
         return Button {
             selectSidebarSection(section)
         } label: {
             SettingsSidebarRow(
                 title: sidebarTitle(section),
                 systemImage: sectionSystemImage(section),
-                showsUpdateBadge: SettingsPageBehavior.showsUpdateBadge(
-                    for: section,
-                    hasUnseenUpdate: updateInformation.hasUnseenUpdate
-                )
+                showsUpdateBadge: showsBadge
             )
             .background {
                 RoundedRectangle(cornerRadius: 7)
@@ -1301,10 +1312,9 @@ struct SettingsView: View {
         .padding(.horizontal, 6)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityValue(
-            SettingsPageBehavior.showsUpdateBadge(
-                for: section,
-                hasUnseenUpdate: updateInformation.hasUnseenUpdate
-            ) ? Text("settings.update_badge.accessibility_value") : Text("")
+            showsBadge
+                ? Text(showsSupplementalBadge ? "settings.supplemental_badge.accessibility_value" : "settings.update_badge.accessibility_value")
+                : Text("")
         )
     }
 
@@ -2144,14 +2154,6 @@ struct SettingsView: View {
                         .padding(.leading, 106)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-
-                Toggle("audio.auto_switch_input.title", isOn: $settings.voiceKeyAutoSwitchInputDevice)
-                    .font(.system(size: 13))
-
-                Text("audio.auto_switch_input.help")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
 
                 HStack(alignment: .firstTextBaseline) {
                     Text("audio.status.title")
