@@ -470,11 +470,6 @@ final class AppSettings: ObservableObject {
         set { defaults.set(newValue, forKey: Keys.lastUserSelectedInputDeviceUID) }
     }
 
-
-    var lastUserSelectedInputDeviceUID: String? {
-        get { defaults.string(forKey: Keys.lastUserSelectedInputDeviceUID) }
-        set { defaults.set(newValue, forKey: Keys.lastUserSelectedInputDeviceUID) }
-    }
     private(set) var lastKnownAudioDeviceUID: String
 
     @Published var customMappingEnabled: Bool {
