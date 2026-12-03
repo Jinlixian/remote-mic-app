@@ -1403,9 +1403,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var observedAudioHardwareAddresses: [AudioObjectPropertyAddress] = []
     private var audioRecoveryWorkItem: DispatchWorkItem?
     private var audioRecoveryRetryWorkItem: DispatchWorkItem?
-    /// 默认输出变化后的复核任务：通知时刻的健康快照早于系统真正改绑引擎，不能据此直接忽略。
-    private var defaultOutputVerificationWorkItem: DispatchWorkItem?
-    private var defaultOutputVerificationGeneration: UInt64 = 0
     private var audioRecoveryInFlightGeneration: UInt64?
     private var audioRecoveryRetryExhausted = false
     private var audioRecoveryGeneration: UInt64 = 0
@@ -2139,9 +2136,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         audioRecoveryWorkItem = nil
         audioRecoveryRetryWorkItem?.cancel()
         audioRecoveryRetryWorkItem = nil
-        defaultOutputVerificationGeneration &+= 1
-        defaultOutputVerificationWorkItem?.cancel()
-        defaultOutputVerificationWorkItem = nil
         audioRecoveryInFlightGeneration = nil
         audioRecoveryRetryExhausted = false
         audioRecoveryCoalescingState.reset()
@@ -3898,10 +3892,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private func scheduleAudioRecovery(reason: String, details: String = "") {
         DispatchQueue.main.async { [weak self] in
             guard let self, self.started else { return }
-            // 已经进入恢复，就不再需要“延迟复核”这条分支，取消可避免同一次变化被处理两遍。
-            self.defaultOutputVerificationGeneration &+= 1
-            self.defaultOutputVerificationWorkItem?.cancel()
-            self.defaultOutputVerificationWorkItem = nil
             if details == "properties=default_input" {
                 self.rememberCurrentUserInputDeviceIfNeeded(reason: "hardware_change")
             }
@@ -3917,12 +3907,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 return
             }
             let configurationHealthy = self.audioOutput.isConfigurationHealthyForDiagnostics
-            if VirtualAudioRecoveryPolicy.shouldIgnoreDefaultSystemOutputChange(
+            guard !VirtualAudioRecoveryPolicy.shouldIgnoreDefaultSystemOutputChange(
                 details: details,
                 configurationHealthy: configurationHealthy
-            ) {
+            ) else {
                 self.refreshAudioDevices()
-                self.scheduleDefaultOutputVerification(reason: reason, details: details)
+                AppLogger.shared.write(
+                    "AUDIO RECOVERY ignored reason=\(reason) detail=\(details) " +
+                        "explicit_output_healthy=true state={\(self.audioOutput.diagnosticState())}"
+                )
                 return
             }
             guard self.shouldKeepVirtualAudioActive else {
@@ -4081,52 +4074,6 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         AppLogger.shared.write(
             "AUDIO RECOVERY retry_skipped reason=\(reason) " +
                 "attempt=\(attempts) state={\(audioOutput.diagnosticState())}"
-        )
-    }
-
-    /// 默认输出变化后的延迟复核。
-    ///
-    /// 现场证据：切换默认输入后 0.13 秒内就出现 `AUDIO WRITE rejected reason=playback_not_ready`，
-    /// 状态行是 `actual_output={蓝牙耳机} bound_to_selected=false`。通知到达时引擎往往还绑在
-    /// 虚拟设备上、快照仍“健康”，原来的忽略分支正好把这次真正切走的变化放过。改为延迟
-    /// `defaultOutputVerificationDelay` 再按真实状态判定：仍然绑定且走带正常才忽略，否则立即恢复。
-    private func scheduleDefaultOutputVerification(reason: String, details: String) {
-        defaultOutputVerificationGeneration &+= 1
-        let generation = defaultOutputVerificationGeneration
-        defaultOutputVerificationWorkItem?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self,
-                  self.started,
-                  self.defaultOutputVerificationGeneration == generation
-            else { return }
-            self.defaultOutputVerificationWorkItem = nil
-            let snapshot = self.audioOutput.diagnosticSnapshot()
-            let needsRecovery = VirtualAudioRecoveryPolicy.defaultOutputChangeNeedsRecoveryAfterVerification(
-                engineRunning: snapshot.engineRunning,
-                playerPlaying: snapshot.playerPlaying,
-                boundToSelectedDevice: snapshot.boundToSelectedDevice
-            )
-            guard needsRecovery else {
-                AppLogger.shared.write(
-                    "AUDIO RECOVERY ignored reason=\(reason) detail=\(details) verified=healthy"
-                )
-                return
-            }
-            AppLogger.shared.write(
-                "AUDIO RECOVERY verified reason=\(reason) detail=\(details) result=not_ready " +
-                    "state={\(self.audioOutput.diagnosticState())}"
-            )
-            self.scheduleAudioRecovery(reason: "default_output_change_verified", details: "")
-        }
-        defaultOutputVerificationWorkItem = work
-        DispatchQueue.main.asyncAfter(
-            deadline: .now() + VirtualAudioRecoveryPolicy.defaultOutputVerificationDelay,
-            execute: work
-        )
-        AppLogger.shared.write(
-            "AUDIO RECOVERY deferred reason=\(reason) detail=\(details) " +
-                "verify_after_ms=\(Int(VirtualAudioRecoveryPolicy.defaultOutputVerificationDelay * 1_000)) " +
-                "state={\(audioOutput.diagnosticState())}"
         )
     }
 

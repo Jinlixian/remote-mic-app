@@ -732,18 +732,6 @@ enum VirtualAudioRecoveryPolicy {
     ) -> Bool {
         details == "properties=default_system_output" && configurationHealthy
     }
-
-    /// 默认输出变化不能只凭通知时刻的健康快照忽略：该快照取于系统真正改绑引擎之前，
-    /// 等到引擎被切走、PLAYER 停止时再恢复，语音已经丢了一整段。这里延迟复核后才允许忽略。
-    static let defaultOutputVerificationDelay: TimeInterval = 0.25
-
-    static func defaultOutputChangeNeedsRecoveryAfterVerification(
-        engineRunning: Bool,
-        playerPlaying: Bool,
-        boundToSelectedDevice: Bool?
-    ) -> Bool {
-        !(engineRunning && playerPlaying && boundToSelectedDevice == true)
-    }
 }
 
 enum VirtualAudioHealthPolicy {
@@ -917,10 +905,6 @@ final class VirtualAudioOutput {
     private var engineConfigurationGeneration: UInt64 = 0
     private var rejectedWriteCount = 0
     private var lastRejectedWriteLogDate = Date.distantPast
-    private var lastHeldWriteLogDate = Date.distantPast
-    /// 写点未就绪窗口的语音暂存，见 `VoiceSampleHoldBuffer`。
-    private var heldVoiceSamples = VoiceSampleHoldBuffer()
-    private var lastHeldDroppedSamples = 0
     private let playbackLock = NSLock()
     private var pendingVoiceBufferCount = 0
     private var pendingVoiceSampleCount = 0
@@ -1435,17 +1419,9 @@ final class VirtualAudioOutput {
             return false
         }
         guard isPlaybackReady else {
-            holdUnreadyVoiceSamples(samples, deliveryGeneration: deliveryGeneration)
             logRejectedWrite(reason: "playback_not_ready")
             return false
         }
-        flushHeldVoiceSamplesIfNeeded()
-        return schedule(samples: samples, deliveryGeneration: deliveryGeneration)
-    }
-
-    /// 真正写入播放器的唯一路径。`enqueue` 与暂存补写都经过这里，计数只算一次。
-    @discardableResult
-    private func schedule(samples: [Int16], deliveryGeneration: Int) -> Bool {
         var writeStatistics = OutputWriteStatistics()
         guard let buffer = makeBuffer(samples: samples, statistics: &writeStatistics) else {
             logRejectedWrite(reason: "buffer_creation_failed")
@@ -1500,61 +1476,7 @@ final class VirtualAudioOutput {
         return true
     }
 
-    /// 未就绪时不再直接丢弃：按到达顺序保留有界的一段，恢复后的第一次写入前补回去。
-    /// 未配置输出（空闲已释放）时没有可补写的目标，保持原来的丢弃行为。
-    private func holdUnreadyVoiceSamples(_ samples: [Int16], deliveryGeneration: Int) {
-        guard cachedOutputState.selectedDevice != nil else { return }
-        playbackLock.lock()
-        heldVoiceSamples.hold(samples: samples, deliveryGeneration: deliveryGeneration)
-        let dropped = heldVoiceSamples.droppedSamples
-        let droppedNow = dropped - lastHeldDroppedSamples
-        lastHeldDroppedSamples = dropped
-        let held = heldVoiceSamples.totalSamples
-        playbackLock.unlock()
-        if droppedNow > 0 {
-            AppLogger.shared.write(
-                "AUDIO WRITE held_overflow dropped_samples=\(droppedNow) " +
-                    "limit=\(VoiceSampleHoldBuffer.defaultSampleLimit)"
-            )
-        }
-        let now = Date()
-        guard now.timeIntervalSince(lastHeldWriteLogDate) >= 1 else { return }
-        lastHeldWriteLogDate = now
-        AppLogger.shared.write(
-            "AUDIO WRITE held samples=\(samples.count) total=\(held) reason=playback_not_ready"
-        )
-    }
-
-    private func takeHeldVoiceSamples() -> [VoiceSampleHoldBuffer.Chunk] {
-        playbackLock.lock()
-        defer { playbackLock.unlock() }
-        return heldVoiceSamples.drain()
-    }
-
-    /// 恢复后的补写：先按原顺序写完暂存，再写当前这批，保证中间没有跳段。
-    private func flushHeldVoiceSamplesIfNeeded() {
-        let held = takeHeldVoiceSamples()
-        guard !held.isEmpty else { return }
-        let sampleCount = held.reduce(0) { $0 + $1.samples.count }
-        AppLogger.shared.write("AUDIO WRITE held_flushed chunks=\(held.count) samples=\(sampleCount)")
-        for chunk in held {
-            schedule(samples: chunk.samples, deliveryGeneration: chunk.deliveryGeneration)
-        }
-    }
-
-    @discardableResult
-    private func discardHeldVoiceSamples(reason: String) -> Int {
-        playbackLock.lock()
-        let discarded = heldVoiceSamples.discard()
-        playbackLock.unlock()
-        if discarded > 0 {
-            AppLogger.shared.write("AUDIO WRITE held_discarded reason=\(reason) samples=\(discarded)")
-        }
-        return discarded
-    }
-
     func endSession() {
-        discardHeldVoiceSamples(reason: "session_end")
         flushPlayer()
     }
 
@@ -1749,8 +1671,6 @@ final class VirtualAudioOutput {
     }
 
     private func stopOnEngineQueue() {
-        // 输出资源释放后没有可补写的目标，暂存必须一起清掉，避免下一次会话串入旧音频。
-        discardHeldVoiceSamples(reason: "output_released")
         playbackLock.lock()
         let interruptedContexts = pendingVoiceBufferCount > 0 ? pendingDrainLogContexts : []
         let interruptedBuffers = pendingVoiceBufferCount
