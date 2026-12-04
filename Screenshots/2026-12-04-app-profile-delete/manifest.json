@@ -1,0 +1,24 @@
+{
+  "batch": "2026-12-04-app-profile-delete",
+  "date": "2026-12-04",
+  "purpose": "临时切换方案选择框显示全部方案与高亮；App 详情底部引用提示与删除入口",
+  "storage": "repository-with-visual-evidence-exception",
+  "items": [
+    {
+      "file": "applications-1067x760.png",
+      "format": "png",
+      "width": 2134,
+      "height": 1520,
+      "sha256": "328142c230082e6a607f3c45414372894d0ba3361e94fe10e5753e971a63680b",
+      "note": "isolated fixture: 备忘录 被主页键双击引用，删除入口仍可见并附降级提示"
+    },
+    {
+      "file": "temporary-profile-picker-388x566.png",
+      "format": "png",
+      "width": 776,
+      "height": 1132,
+      "sha256": "bec9b86bd2dbb7d4788f867e50e8ac2bdf8c3395bf511812d36b19c47bd396fc",
+      "note": "13 项全部展开，第 10 项高亮"
+    }
+  ]
+}
