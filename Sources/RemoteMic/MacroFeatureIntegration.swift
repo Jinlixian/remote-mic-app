@@ -699,10 +699,14 @@ final class MacroFeatureIntegration: ObservableObject {
         #endif
     }
 
-    /// 写入中途失败时回滚刚创建的方案。
-    func deleteMappingProfile(_ profile: UUID) {
+    /// 删除方案本体，也用于写入中途失败时回滚刚创建的方案。
+    /// 公开构建没有私有方案存储，返回 false，由调用方清宿主方案和引用。
+    @discardableResult
+    func deleteMappingProfile(_ profile: UUID) -> Bool {
         #if canImport(SayAllButtonProfiles) && SAYALL_UNIFIED_BUTTON_CONFIGURATION
-        _ = buttonProfilesFeature.deleteProfile(profile)
+        return buttonProfilesFeature.deleteProfile(profile)
+        #else
+        return false
         #endif
     }
 

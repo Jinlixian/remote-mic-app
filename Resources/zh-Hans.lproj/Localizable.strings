@@ -1728,6 +1728,16 @@
 "application_profile.create.failed" = "创建方案失败，请稍后重试或检查按键方案组件";
 "application_profile.create.cancel" = "取消";
 "application_profile.create.save" = "保存";
+"application_scheme.list.title" = "全部按键方案";
+"application_scheme.list.subtitle" = "在 APP 详情里「复制为新方案」创建的方案都会列在这里；删除后，正在用它的 APP 回到「默认方案」。";
+"application_scheme.usage" = "%d 个 APP 在用";
+"application_scheme.unused" = "没有被任何 APP 使用";
+"application_scheme.owner" = "归属：%@";
+"application_scheme.delete" = "删除";
+"application_scheme.delete.referenced" = "删除后，这 %d 个 APP 回到「默认方案」。";
+"application_scheme.delete.unused" = "这套方案没有被任何 APP 使用，可以直接删除。";
+"application_scheme.delete.action" = "删除方案";
+"application_scheme.deleted" = "已删除「%@」。";
 "application_profile.page.default" = "当前方案：默认方案";
 "application_profile.page.current" = "当前方案：%@";
 "application_profile.page.unavailable" = "当前方案：不可用";

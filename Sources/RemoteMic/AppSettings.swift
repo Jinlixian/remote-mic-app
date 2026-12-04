@@ -2524,6 +2524,39 @@ final class AppSettings: ObservableObject {
         return scheme.id
     }
 
+    /// 删除一套方案后清理所有指向它的引用：APP 指定的方案回到「默认方案」，
+    /// 引用它的临时切换覆盖被撤销，归属记录和宿主方案本体一并移除。
+    /// 私有构件里的方案本体由 `MacroFeatureIntegration.deleteMappingProfile` 删除。
+    @discardableResult
+    func clearMappingProfileReferences(
+        mappingProfileID: UUID
+    ) -> (applications: Int, overrides: Int) {
+        var revertedApplications = 0
+        for index in customApplicationProfiles.indices
+        where customApplicationProfiles[index].mappingProfileID == mappingProfileID {
+            customApplicationProfiles[index].mappingProfileID = nil
+            revertedApplications += 1
+        }
+        let overrideKeys = temporaryProfileOverrides
+            .filter { $0.value.mappingProfileID == mappingProfileID }
+            .map(\.key)
+        for key in overrideKeys {
+            temporaryProfileOverrides.removeValue(forKey: key)
+        }
+        if let key = applicationSchemeOwners.keys.first(where: {
+            UUID(uuidString: $0) == mappingProfileID
+        }) {
+            applicationSchemeOwners[key] = nil
+        }
+        hostApplicationSchemes.removeAll { $0.id == mappingProfileID }
+        AppLogger.shared.write(
+            "APP SCHEME DELETE phase=references result=cleared " +
+                "applications=\(revertedApplications) overrides=\(overrideKeys.count)"
+        )
+        objectWillChange.send()
+        return (revertedApplications, overrideKeys.count)
+    }
+
     func applicationSchemeOwner(_ schemeID: UUID) -> UUID? {
         applicationSchemeOwners[schemeID.uuidString].flatMap(UUID.init(uuidString:))
     }

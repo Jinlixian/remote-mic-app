@@ -275,6 +275,47 @@ struct ApplicationSchemeFallbackTests {
             applicationBundleIdentifier: appC.bundleIdentifier
         ).action == .commandPaste)
     }
+    @Test func deletingSchemeRevertsApplicationsAndClearsOverrides() throws {
+        let defaults = defaults()
+        let settings = AppSettings(defaults: defaults)
+        let appA = CustomApplicationProfile(
+            displayName: "A", bundleIdentifier: "test.a", applicationPath: "/Applications/A.app"
+        )
+        let appB = CustomApplicationProfile(
+            displayName: "B", bundleIdentifier: "test.b", applicationPath: "/Applications/B.app"
+        )
+        settings.addCustomApplicationProfile(appA)
+        settings.addCustomApplicationProfile(appB)
+        let shared = try #require(settings.createHostApplicationScheme(
+            name: "共享方案", bindings: [], deviceProfileID: nil
+        ))
+        let unused = try #require(settings.createHostApplicationScheme(
+            name: "无人使用", bindings: [], deviceProfileID: nil
+        ))
+        settings.setApplicationSchemeOwner(shared, applicationProfileID: appA.id)
+        #expect(settings.setApplicationMappingProfileID(shared, applicationProfileID: appA.id))
+        #expect(settings.setApplicationMappingProfileID(shared, applicationProfileID: appB.id))
+        settings.setTemporaryProfileOverride(TemporaryProfileOverride(
+            bundleIdentifier: "test.b",
+            applicationName: "B",
+            mappingProfileID: shared
+        ))
+        #expect(settings.temporaryProfileOverride(bundleIdentifier: "test.b") != nil)
+
+        let summary = settings.clearMappingProfileReferences(mappingProfileID: shared)
+        #expect(summary.applications == 2)
+        #expect(summary.overrides == 1)
+        #expect(settings.applicationSchemeOwner(shared) == nil)
+        #expect(settings.customApplicationProfile(id: appA.id)?.mappingProfileID == nil)
+        #expect(settings.customApplicationProfile(id: appB.id)?.mappingProfileID == nil)
+        #expect(settings.temporaryProfileOverride(bundleIdentifier: "test.b") == nil)
+        #expect(settings.hostApplicationSchemeProfiles(device: nil).map(\.id) == [unused])
+
+        let restored = AppSettings(defaults: defaults)
+        #expect(restored.hostApplicationSchemeProfiles(device: nil).map(\.id) == [unused])
+        #expect(restored.customApplicationProfile(id: appA.id)?.mappingProfileID == nil)
+    }
+
     @Test func deletingApplicationClearsOwnershipButKeepsScheme() throws {
         let defaults = defaults()
         let settings = AppSettings(defaults: defaults)
