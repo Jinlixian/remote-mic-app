@@ -249,6 +249,30 @@ enum SettingsScreenshotRenderer {
                 )
             }
             if ProcessInfo.processInfo.environment[
+                "REMOTE_MIC_SETTINGS_SCREENSHOT_SCHEME_DELETE_FIXTURE"
+            ] == "1" {
+                // 方案删除列表要同时覆盖「被 APP 共用」和「没人用/归属已丢」两种行。
+                let shared = settings.createHostApplicationScheme(
+                    name: language == .english ? "Notes Profile" : "备忘录 方案",
+                    bindings: [],
+                    deviceProfileID: settings.selectedRemoteProfileID
+                )
+                if let shared {
+                    settings.setApplicationSchemeOwner(shared, applicationProfileID: notesID)
+                    _ = settings.setApplicationMappingProfileID(shared, applicationProfileID: notesID)
+                }
+                _ = settings.createHostApplicationScheme(
+                    name: language == .english ? "Old WatchCode Profile" : "旧 WatchCode 方案",
+                    bindings: [],
+                    deviceProfileID: settings.selectedRemoteProfileID
+                )
+                _ = settings.createHostApplicationScheme(
+                    name: language == .english ? "Unused Finder Profile" : "访达 备份方案",
+                    bindings: [],
+                    deviceProfileID: settings.selectedRemoteProfileID
+                )
+            }
+            if ProcessInfo.processInfo.environment[
                 "REMOTE_MIC_SETTINGS_SCREENSHOT_APPLICATION_OPEN_REFERENCE"
             ] == "1" {
                 // 删除入口必须在「还有按键在用它」时同样可见：种一条基础绑定，

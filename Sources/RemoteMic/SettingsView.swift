@@ -822,6 +822,9 @@ struct SettingsView: View {
     @State private var applicationSchemeCreationTargetProfileID: UUID?
     @State private var applicationSchemeName = ""
     @State private var applicationSchemeFeedback: String?
+    /// 正在确认删除的按键方案 id；非空时该行显示确认条。
+    @State private var applicationSchemePendingDeletion: UUID?
+    @State private var applicationSchemeDeletionFeedback: String?
     /// 正在确认移除的 APP 档案；非空时弹确认框。
     @State private var applicationPendingRemoval: CustomApplicationProfile?
     @State private var shortcutCaptureFeedback: ShortcutCaptureFeedback?
@@ -6045,11 +6048,16 @@ struct SettingsView: View {
             if settings.customApplicationProfiles.isEmpty {
                 applicationEmptyPanel
             } else {
-                HStack(alignment: .top, spacing: 14) {
-                    applicationListPanel
-                        .frame(width: 246)
-                    applicationDetailPanel
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(alignment: .top, spacing: 14) {
+                        applicationListPanel
+                            .frame(width: 246)
+                        applicationDetailPanel
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                    }
+                    if !applicationSchemeProfiles.isEmpty {
+                        applicationSchemeManagementPanel
+                    }
                 }
             }
         })
@@ -6283,6 +6291,113 @@ struct SettingsView: View {
                 .compatibilityButtonStyle(.prominent)
             }
         }
+    }
+
+    /// 当前遥控器可见的非默认方案；APP 下拉框和下面的删除列表共用这一份。
+    private var applicationSchemeProfiles: [ButtonMappingProfile] {
+        macroFeature.applicationSchemeProfiles(device: settings.selectedRemoteProfileID)
+            .filter { !$0.isDefault }
+    }
+
+    /// 所有方案的统一出口：不管有没有 APP 在用、归属是否还在，都能在这里删除。
+    private var applicationSchemeManagementPanel: some View {
+        GlassPanel {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("application_scheme.list.title")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("application_scheme.list.subtitle")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 6) {
+                    ForEach(applicationSchemeProfiles) { scheme in
+                        applicationSchemeManagementRow(scheme)
+                    }
+                }
+                if let feedback = applicationSchemeDeletionFeedback {
+                    Text(feedback)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    private func applicationSchemeManagementRow(_ scheme: ButtonMappingProfile) -> some View {
+        let usage = settings.applicationProfilesSharingMappingProfile(scheme.id)
+        let owner = settings.applicationSchemeOwner(scheme.id).flatMap {
+            settings.customApplicationProfile(id: $0)
+        }
+        let isConfirming = applicationSchemePendingDeletion == scheme.id
+            || SettingsVisualRenderingPolicy.schemeDeletionPreviewName == scheme.name
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Text(scheme.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(usage > 0
+                    ? String(format: localization.text("application_scheme.usage"), usage)
+                    : localization.text("application_scheme.unused"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                if let owner {
+                    Text(String(
+                        format: localization.text("application_scheme.owner"),
+                        owner.displayName
+                    ))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Button("application_scheme.delete") {
+                    applicationSchemePendingDeletion = isConfirming ? nil : scheme.id
+                    applicationSchemeDeletionFeedback = nil
+                }
+                .compatibilityButtonStyle(.standard)
+            }
+            if isConfirming {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(usage > 0
+                        ? String(format: localization.text("application_scheme.delete.referenced"), usage)
+                        : localization.text("application_scheme.delete.unused"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("common.action.cancel") {
+                        applicationSchemePendingDeletion = nil
+                    }
+                    .compatibilityButtonStyle(.standard)
+                    Button("application_scheme.delete.action") {
+                        deleteApplicationScheme(scheme)
+                    }
+                    .compatibilityButtonStyle(.prominent)
+                }
+                .padding(10)
+                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func deleteApplicationScheme(_ scheme: ButtonMappingProfile) {
+        let removedFromComponent = macroFeature.deleteMappingProfile(scheme.id)
+        let summary = settings.clearMappingProfileReferences(mappingProfileID: scheme.id)
+        AppLogger.shared.write(
+            "APP SCHEME DELETE phase=completed result=success " +
+                "component=\(removedFromComponent) applications=\(summary.applications) " +
+                "overrides=\(summary.overrides)"
+        )
+        applicationSchemePendingDeletion = nil
+        applicationSchemeCreationTargetProfileID = nil
+        applicationSchemeDeletionFeedback = String(
+            format: localization.text("application_scheme.deleted"), scheme.name
+        )
     }
 
     private func applicationSchemeSection(_ profile: CustomApplicationProfile) -> some View {
@@ -9751,6 +9866,11 @@ private enum SettingsVisualRenderingPolicy {
     ] != nil
 
     static var usesNativeGlass: Bool { !isScreenshotHarness }
+
+    /// 截图夹具：把指定名称的方案行直接展开成删除确认条，便于取证。
+    static let schemeDeletionPreviewName = ProcessInfo.processInfo.environment[
+        "REMOTE_MIC_SETTINGS_SCREENSHOT_SCHEME_DELETE_CONFIRM"
+    ]
 }
 
 private struct CompatibilityGlassContainer<Content: View>: View {

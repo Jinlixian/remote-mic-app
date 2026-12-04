@@ -1,0 +1,29 @@
+{
+  "batch": "2026-12-04-scheme-delete",
+  "date": "2026-12-04",
+  "purpose": "按键方案删除入口（全部按键方案面板、确认条、中英/浅深）",
+  "pr": "PR #6",
+  "storage": "repository",
+  "items": [
+    {
+      "file": "scheme-delete-zh-light-1067x760.png",
+      "language": "zh-Hans",
+      "appearance": "light",
+      "format": "png",
+      "width": 2134,
+      "height": 1520,
+      "sha256": "ed24e6bcc1ea2c2b49adec3db660ab96134e9d83c2d26815575bb17d61e8dbb6",
+      "source": "生产 SettingsView 离屏渲染，1067×760，SCROLL_BOTTOM=1，REMOTE_MIC_SETTINGS_SCREENSHOT_SCHEME_DELETE_CONFIRM 展开「旧 WatchCode 方案」确认条"
+    },
+    {
+      "file": "scheme-delete-en-dark-1067x760.png",
+      "language": "en",
+      "appearance": "dark",
+      "format": "png",
+      "width": 2134,
+      "height": 1520,
+      "sha256": "4746a0af53956b6f372e87292fc491058751dc0b9989569fb53f0ad8c4a4fcf4",
+      "source": "生产 SettingsView 离屏渲染，1067×760，SCROLL_BOTTOM=1，英文深色列表态"
+    }
+  ]
+}

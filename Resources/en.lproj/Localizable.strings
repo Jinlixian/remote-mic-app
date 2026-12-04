@@ -1729,6 +1729,16 @@
 "application_profile.create.failed" = "Could not create the profile. Try again later or check the button profile component.";
 "application_profile.create.cancel" = "Cancel";
 "application_profile.create.save" = "Save";
+"application_scheme.list.title" = "All Button Profiles";
+"application_scheme.list.subtitle" = "Profiles created with “Copy as New Profile” in an app’s detail are listed here. Deleting one sends the apps using it back to the default profile.";
+"application_scheme.usage" = "Apps using it: %d";
+"application_scheme.unused" = "No app uses it";
+"application_scheme.owner" = "Owned by %@";
+"application_scheme.delete" = "Delete";
+"application_scheme.delete.referenced" = "Deleting it sends these %d apps back to the default profile.";
+"application_scheme.delete.unused" = "No app uses this profile, so it can be deleted directly.";
+"application_scheme.delete.action" = "Delete Profile";
+"application_scheme.deleted" = "Deleted “%@”.";
 "application_profile.page.default" = "Profile: Default";
 "application_profile.page.current" = "Profile: %@";
 "application_profile.page.unavailable" = "Profile: Unavailable";
