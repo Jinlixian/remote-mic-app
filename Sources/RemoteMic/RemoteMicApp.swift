@@ -173,6 +173,25 @@ enum RemoteMicApp {
             return
         }
         if let screenshotDirectory = ProcessInfo.processInfo.environment[
+            "REMOTE_MIC_TEMPORARY_PICKER_SCREENSHOT_DIR"
+        ] {
+            do {
+                try TemporaryProfilePickerScreenshotRenderer.renderAll(
+                    to: URL(fileURLWithPath: screenshotDirectory, isDirectory: true),
+                    appearanceName: ProcessInfo.processInfo.environment[
+                        "REMOTE_MIC_TEMPORARY_PICKER_SCREENSHOT_APPEARANCE"
+                    ],
+                    languageName: ProcessInfo.processInfo.environment[
+                        "REMOTE_MIC_TEMPORARY_PICKER_SCREENSHOT_LANGUAGE"
+                    ]
+                )
+            } catch {
+                fputs("Temporary picker screenshot rendering failed: \(error)\n", stderr)
+                exit(EXIT_FAILURE)
+            }
+            return
+        }
+        if let screenshotDirectory = ProcessInfo.processInfo.environment[
             "REMOTE_MIC_ONBOARDING_SCREENSHOT_DIR"
         ] {
             do {

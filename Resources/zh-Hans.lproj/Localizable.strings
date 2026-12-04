@@ -325,9 +325,9 @@
 "custom_application.bindings.empty" = "还没有按键会打开这个 App，可在按键页的「打开 App」里选择它。";
 "custom_application.bindings.go_mapping" = "去按键页";
 "custom_application.remove" = "删除这个 App 的设置";
-"custom_application.remove_blocked" = "还有 %d 处绑定在使用它，先解绑才能删除设置。";
+"custom_application.remove_references" = "%d 处绑定向它打开 App，删除后这些按键会改成「不执行」。";
 "custom_application.remove_confirm_title" = "删除「%@」的设置？";
-"custom_application.remove_confirm_message" = "只会删除无线麦 SayAll 里针对这个 App 的设置（输入框学习记录、聚焦快捷键、按 App 设置的按键），不会卸载或改动 App 本身。已绑定的按键会保留，但会变成「尚未选择 App」。";
+"custom_application.remove_confirm_message" = "只会删除无线麦 SayAll 里针对这个 App 的设置（输入框学习记录、聚焦快捷键、按 App 设置的按键），不会卸载或改动 App 本身。正在用它打开的按键会改成「不执行」。";
 "custom_application.remove_confirm_action" = "删除设置";
 "custom_application.add" = "添加 App";
 "custom_application.focus_strategy" = "聚焦方式";

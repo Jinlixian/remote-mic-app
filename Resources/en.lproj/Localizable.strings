@@ -325,9 +325,9 @@
 "custom_application.bindings.empty" = "No button opens this app yet. Pick it under Open an App on the Buttons page.";
 "custom_application.bindings.go_mapping" = "Open Buttons";
 "custom_application.remove" = "Delete this app's setup";
-"custom_application.remove_blocked" = "%d buttons still open it. Unbind them before deleting its setup.";
+"custom_application.remove_references" = "%d buttons open this app; they will become “Do nothing” after deletion.";
 "custom_application.remove_confirm_title" = "Delete the setup for “%@”?";
-"custom_application.remove_confirm_message" = "This only deletes the setup SayAll keeps for this app (recorded input field, focus shortcut, and app-specific button actions). The app itself is not modified or uninstalled. Buttons that open it stay as they are and will show “No app selected”.";
+"custom_application.remove_confirm_message" = "This only deletes the setup SayAll keeps for this app (recorded input field, focus shortcut, and app-specific button actions). The app itself is not modified or uninstalled. Buttons that open it will become “Do nothing”.";
 "custom_application.remove_confirm_action" = "Delete setup";
 "custom_application.add" = "Add App";
 "custom_application.focus_strategy" = "Focus method";

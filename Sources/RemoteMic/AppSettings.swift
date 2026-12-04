@@ -2044,8 +2044,61 @@ final class AppSettings: ObservableObject {
         return .cleared
     }
 
-    /// 移除一个 APP 档案。调用方必须先确认没有任何绑定指向它，
-    /// 否则那些按键会静默变成「尚未选择 APP」。
+    /// 删除 APP 档案前，把指向它的「打开 App」绑定统一降级为「不执行」。
+    /// 只删档案会留下指向不存在 APP 的动作，运行时按「目标不可用」失败；
+    /// 覆盖基础映射（全部遥控器）、APP 逐项覆盖和宿主方案三处引用。
+    /// 私有按键方案里的引用由调用方通过方案组件清洗。
+    @discardableResult
+    func clearApplicationProfileReferences(applicationProfileID: UUID) -> Int {
+        var cleared = 0
+        let baseReferences = unifiedBaseBindings.filter {
+            $0.configured.action == .openCustomApplication
+                && $0.configured.applicationProfileID == applicationProfileID
+        }
+        for binding in baseReferences {
+            setBaseBinding(
+                .disabled,
+                for: binding.button,
+                trigger: binding.trigger,
+                profileID: binding.remoteProfileID
+            )
+            cleared += 1
+        }
+        for index in customApplicationProfiles.indices {
+            guard let bindings = customApplicationProfiles[index].buttonBindings else { continue }
+            let updated = bindings.map { binding -> ApplicationButtonBinding in
+                guard binding.configured.action == .openCustomApplication,
+                      binding.configured.applicationProfileID == applicationProfileID
+                else { return binding }
+                cleared += 1
+                return ApplicationButtonBinding(
+                    button: binding.button,
+                    trigger: binding.trigger,
+                    configured: .disabled
+                )
+            }
+            customApplicationProfiles[index].buttonBindings = updated
+        }
+        for index in hostApplicationSchemes.indices {
+            let updated = hostApplicationSchemes[index].bindings.map { binding -> UnifiedButtonBinding in
+                guard binding.configured.action == .openCustomApplication,
+                      binding.configured.applicationProfileID == applicationProfileID
+                else { return binding }
+                cleared += 1
+                return UnifiedButtonBinding(
+                    remoteProfileID: binding.remoteProfileID,
+                    button: binding.button,
+                    trigger: binding.trigger,
+                    configured: .disabled
+                )
+            }
+            hostApplicationSchemes[index].bindings = updated
+        }
+        return cleared
+    }
+
+    /// 移除一个 APP 档案。引用清理由调用方负责（见
+    /// `clearApplicationProfileReferences(applicationProfileID:)`）。
     func removeCustomApplicationProfile(id: UUID) {
         guard customApplicationProfiles.contains(where: { $0.id == id }) else { return }
         customApplicationProfiles.removeAll { $0.id == id }
