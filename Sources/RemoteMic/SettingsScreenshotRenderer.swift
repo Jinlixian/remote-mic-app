@@ -202,7 +202,7 @@ enum SettingsScreenshotRenderer {
             "REMOTE_MIC_SETTINGS_SCREENSHOT_APPLICATIONS_FIXTURE"
         ] == "1" {
             // 空路径和旧机器路径都要能显示本机 App 图标，供「聚焦与翻页」页面取证。
-            settings.addCustomApplicationProfile(CustomApplicationProfile(
+            let notesID = settings.addCustomApplicationProfile(CustomApplicationProfile(
                 displayName: language == .english ? "Notes" : "备忘录",
                 bundleIdentifier: "com.apple.Notes",
                 applicationPath: ""
@@ -246,6 +246,22 @@ enum SettingsScreenshotRenderer {
                     applicationProfileID: finderID,
                     button: applicationButton,
                     trigger: .singleClick
+                )
+            }
+            if ProcessInfo.processInfo.environment[
+                "REMOTE_MIC_SETTINGS_SCREENSHOT_APPLICATION_OPEN_REFERENCE"
+            ] == "1" {
+                // 删除入口必须在「还有按键在用它」时同样可见：种一条基础绑定，
+                // 让详情底部同时出现引用计数和删除按钮。
+                settings.setBaseBinding(
+                    ConfiguredButtonAction(
+                        action: .openCustomApplication,
+                        shortcut: nil,
+                        applicationProfileID: notesID
+                    ),
+                    for: .home,
+                    trigger: .doubleClick,
+                    profileID: settings.selectedRemoteProfileID
                 )
             }
         }

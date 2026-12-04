@@ -117,16 +117,22 @@ struct TemporaryProfilePickerView: View {
 
             Divider()
 
-            ScrollView {
-                VStack(spacing: 2) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        row(item, highlighted: index == highlightedIndex)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                            row(item, highlighted: index == highlightedIndex)
+                                .id(item.id)
+                        }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
+                // 高度按行数展开：方案不多时一次看全，超过上限才滚动。
+                .frame(height: listHeight)
+                .onAppear { scrollToHighlighted(proxy) }
+                .onChange(of: highlightedIndex) { _ in scrollToHighlighted(proxy) }
             }
-            .frame(maxHeight: 280)
 
             Divider()
 
@@ -142,6 +148,17 @@ struct TemporaryProfilePickerView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .stroke(Color(nsColor: .separatorColor), lineWidth: 1)
         )
+    }
+
+    /// 一行的实际高度约 31pt（13pt 文字 + 上下内边距 + 行距）。
+    private var listHeight: CGFloat {
+        min(CGFloat(items.count) * 31 + 16, 480)
+    }
+
+    /// 高亮行始终滚进可视区域，保证列表比窗口长时也能走到每一项。
+    private func scrollToHighlighted(_ proxy: ScrollViewProxy) {
+        guard items.indices.contains(highlightedIndex) else { return }
+        proxy.scrollTo(items[highlightedIndex].id, anchor: .center)
     }
 
     private func row(_ item: TemporaryProfilePickerItem, highlighted: Bool) -> some View {

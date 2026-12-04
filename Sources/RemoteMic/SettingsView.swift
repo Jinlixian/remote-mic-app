@@ -6871,9 +6871,39 @@ struct SettingsView: View {
         return result
     }
 
+    /// 宿主方案里的「打开 App」也要计入被谁使用，否则删除时算漏引用。
+    private func hostApplicationBindings(
+        for profile: CustomApplicationProfile
+    ) -> [ApplicationBindingRef] {
+        guard macroFeature.usesHostApplicationSchemes else { return [] }
+        let device = settings.selectedRemoteProfileID
+        var result: [ApplicationBindingRef] = []
+        for mappingProfile in settings.hostApplicationSchemeProfiles(device: device) {
+            for button in RemoteButton.allCases {
+                for trigger in ButtonTrigger.allCases {
+                    guard let configured = settings.hostApplicationSchemeBinding(
+                        mappingProfileID: mappingProfile.id,
+                        device: device,
+                        button: button,
+                        trigger: trigger
+                    ),
+                          configured.action == .openCustomApplication,
+                          configured.applicationProfileID == profile.id
+                    else { continue }
+                    result.append(ApplicationBindingRef(
+                        button: button,
+                        trigger: trigger,
+                        profile: mappingProfile
+                    ))
+                }
+            }
+        }
+        return result
+    }
+
     @ViewBuilder
     private func applicationBindingSection(_ profile: CustomApplicationProfile) -> some View {
-        let bindings = applicationBindings(for: profile)
+        let bindings = applicationBindings(for: profile) + hostApplicationBindings(for: profile)
         VStack(alignment: .leading, spacing: 8) {
             Text("custom_application.bindings.title")
                 .font(.system(size: 14, weight: .semibold))
@@ -6938,24 +6968,24 @@ struct SettingsView: View {
             Divider()
                 .padding(.top, 2)
 
-            if bindings.isEmpty {
-                Button(role: .destructive) {
-                    applicationPendingRemoval = profile
-                } label: {
-                    Text("custom_application.remove")
-                        .font(.system(size: 12, weight: .semibold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.red)
-            } else {
+            if !bindings.isEmpty {
                 Text(String(
-                    format: localization.text("custom_application.remove_blocked"),
+                    format: localization.text("custom_application.remove_references"),
                     bindings.count
                 ))
-                .font(.system(size: 11))
+                .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             }
+
+            Button(role: .destructive) {
+                applicationPendingRemoval = profile
+            } label: {
+                Text("custom_application.remove")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(Color.red)
         }
         .confirmationDialog(
             String(
@@ -6980,12 +7010,50 @@ struct SettingsView: View {
     }
 
     private func removeApplicationProfile(_ profile: CustomApplicationProfile) {
+        let clearedLocal = settings.clearApplicationProfileReferences(applicationProfileID: profile.id)
+        let clearedSchemes = clearSchemeReferences(to: profile.id)
+        AppLogger.shared.write(
+            "APP PROFILE DELETE phase=completed result=cleared references_local=\(clearedLocal) references_schemes=\(clearedSchemes)"
+        )
         settings.removeCustomApplicationProfile(id: profile.id)
         if applicationDetailProfileID == profile.id {
             applicationDetailProfileID = nil
         }
         applicationPendingRemoval = nil
         applicationShortcutCaptureProfileID = nil
+    }
+
+    /// 私有按键方案组件持有方案内容，删掉 APP 后这些方案里的「打开 App」也要解绑，
+    /// 否则运行时仍是「目标不可用」。
+    private func clearSchemeReferences(to applicationProfileID: UUID) -> Int {
+        let device = settings.selectedRemoteProfileID
+        var cleared = 0
+        for scheme in macroFeature.mappingProfiles(device: device) where !scheme.isDefault {
+            for button in RemoteButton.allCases {
+                for trigger in ButtonTrigger.allCases {
+                    guard let bound = macroFeature.profileBinding(
+                        device: device,
+                        profile: scheme.id,
+                        button: button,
+                        trigger: trigger
+                    ) else { continue }
+                    let configured = bound.normalizedForExecution
+                    guard configured.action == .openCustomApplication,
+                          configured.applicationProfileID == applicationProfileID
+                    else { continue }
+                    if macroFeature.writeProfileBinding(
+                        nil,
+                        profile: scheme.id,
+                        button: button,
+                        trigger: trigger,
+                        displayName: nil
+                    ) {
+                        cleared += 1
+                    }
+                }
+            }
+        }
+        return cleared
     }
 
     private func profileSelectionButton(

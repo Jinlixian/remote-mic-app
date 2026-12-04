@@ -93,6 +93,69 @@ struct CustomApplicationProfileLifecycleTests {
         #expect(settings.customApplicationProfiles.map(\.id) == [textEdit.id])
     }
 
+    /// 删除 APP 前必须把指向它的「打开 App」降级为「不执行」，
+    /// 否则运行时按「目标不可用」失败。基础映射、APP 覆盖和宿主方案三处都要清。
+    @Test func deletingReferencedProfileClearsOpenApplicationBindings() throws {
+        let (settings, defaults, suite) = try makeSettings()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let textEdit = Self.textEditProfile()
+        var withOverride = textEdit
+        withOverride.buttonBindings = [
+            ApplicationButtonBinding(
+                button: .ok,
+                trigger: .singleClick,
+                configured: ConfiguredButtonAction(
+                    action: .openCustomApplication,
+                    shortcut: nil,
+                    applicationProfileID: textEdit.id
+                )
+            )
+        ]
+        settings.addCustomApplicationProfile(withOverride)
+        let device = settings.selectedRemoteProfileID
+        settings.setBaseBinding(
+            ConfiguredButtonAction(
+                action: .openCustomApplication,
+                shortcut: nil,
+                applicationProfileID: textEdit.id
+            ),
+            for: .home,
+            trigger: .doubleClick,
+            profileID: device
+        )
+        _ = settings.createHostApplicationScheme(
+            name: "文本编辑 方案",
+            bindings: [
+                UnifiedButtonBinding(
+                    remoteProfileID: device,
+                    button: .ok,
+                    trigger: .longPress,
+                    configured: ConfiguredButtonAction(
+                        action: .openCustomApplication,
+                        shortcut: nil,
+                        applicationProfileID: textEdit.id
+                    )
+                )
+            ],
+            deviceProfileID: device
+        )
+
+        let cleared = settings.clearApplicationProfileReferences(applicationProfileID: textEdit.id)
+
+        #expect(cleared == 3)
+        #expect(settings.configuredBaseAction(
+            for: .home, trigger: .doubleClick, profileID: device
+        ).action == .disabled)
+        #expect(settings.customApplicationProfile(id: textEdit.id)?
+            .buttonBindings?.first?.configured.action == .disabled)
+        #expect(settings.hostApplicationSchemes.first?
+            .bindings.first?.configured.action == .disabled)
+
+        settings.removeCustomApplicationProfile(id: textEdit.id)
+        #expect(settings.customApplicationProfile(id: textEdit.id) == nil)
+    }
+
     /// 学到的输入框只保留结构性描述，不保存输入内容。这条是硬边界，删掉实现前先改规范。
     @Test func recordedTargetKeepsStructureOnly() throws {
         let textEdit = Self.textEditProfile()

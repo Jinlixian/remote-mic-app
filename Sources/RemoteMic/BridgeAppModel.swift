@@ -10482,9 +10482,18 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             TemporaryProfilePickerItem(profileID: $0.id, title: $0.name)
         })
 
-        let highlightedProfileID = settings.activeAssignedMappingProfileID(
+        // 高亮这个 APP 实际生效的方案：临时方案优先；临时切成默认方案时高亮「默认方案」，
+        // 只有还没有临时方案时才看 APP 指定方案和全局当前生效方案。
+        let highlightedProfileID: UUID?
+        if let existingOverride = settings.temporaryProfileOverride(
             bundleIdentifier: bundleIdentifier
-        ) ?? macroFeature.activeMappingProfileID(device: device)
+        ) {
+            highlightedProfileID = existingOverride.mappingProfileID
+        } else {
+            highlightedProfileID = settings.activeAssignedMappingProfileID(
+                bundleIdentifier: bundleIdentifier
+            ) ?? macroFeature.activeMappingProfileID(device: device)
+        }
         let applicationName = application.localizedName ?? bundleIdentifier
         cancelPendingCommonPhraseButtonActions(reason: "temporary_profile_picker_opened")
         let openedAt = Date()
