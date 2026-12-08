@@ -25,7 +25,7 @@ enum TemporaryProfilePickerScreenshotRenderer {
         languageName: String?
     ) throws {
         let suiteName = "RemoteMic.PickerScreenshot.\(UUID().uuidString)"
-        guard let defaults = UserDefaults(suiteName: suiteName) else {
+        guard let defaults = InMemoryUserDefaults(suiteName: suiteName) else {
             throw RenderingError.bitmapCreationFailed
         }
         defer {

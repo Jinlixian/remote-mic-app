@@ -455,6 +455,9 @@ final class HIDRemoteMonitor {
     /// A voice-key down edge while the selected remote's audio link may be down.
     /// The callback only observes intent; the HID event itself is never consumed.
     var onVoiceUsageDown: ((UUID?) -> Void)?
+    /// A voice-key up edge. The host uses it to verify the shared mapping only
+    /// after the physical key is released.
+    var onVoiceUsageUp: ((UUID?) -> Void)?
 
     init(
         settings: AppSettings,
@@ -970,6 +973,7 @@ final class HIDRemoteMonitor {
 
     private func probeDevice(_ device: IOHIDDevice) {
         guard !probedDevices.contains(where: { CFEqual($0, device) }) else { return }
+        guard prepareNativeKeyMapping() else { return }
         let monitorResult = IOHIDDeviceOpen(device, IOOptionBits(kIOHIDOptionsTypeNone))
         guard monitorResult == kIOReturnSuccess else {
             let karabinerInstalled = karabinerElementsInstalled()
@@ -992,10 +996,6 @@ final class HIDRemoteMonitor {
                     "has_location=\(Self.locationID(for: device) != nil) " +
                     "permissions=\(permissionsGranted)"
             )
-            return
-        }
-        guard prepareNativeKeyMapping() else {
-            IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
             return
         }
         registerDeviceReportCallbackIfNeeded(device)
@@ -1032,15 +1032,17 @@ final class HIDRemoteMonitor {
         fingerprint: String,
         allowManagerFallback: Bool
     ) -> Bool {
+        // Write the key mappings before the device is opened, in the launch order:
+        // voice mapping first, ordinary keys second. After a wake or a reconnect the
+        // HID service is new and starts with an empty effective key map. On Intel the
+        // voice key stayed F5 after wake although the mapping was written again and
+        // read back correct (issue #1294). The launch order is the one that works.
+        guard prepareNativeKeyMapping() else { return false }
         let seizeResult = IOHIDDeviceOpen(
             device,
             IOOptionBits(kIOHIDOptionsTypeSeizeDevice)
         )
         if seizeResult == kIOReturnSuccess {
-            guard prepareNativeKeyMapping() else {
-                IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
-                return false
-            }
             registerDeviceReportCallbackIfNeeded(device)
             activeDevice = device
             deviceFingerprint = fingerprint
@@ -1080,12 +1082,6 @@ final class HIDRemoteMonitor {
             return false
         }
 
-        guard prepareNativeKeyMapping() else {
-            if monitorResult == kIOReturnSuccess {
-                IOHIDDeviceClose(device, IOOptionBits(kIOHIDOptionsTypeNone))
-            }
-            return false
-        }
         if monitorResult == kIOReturnSuccess {
             registerDeviceReportCallbackIfNeeded(device)
         }
@@ -1663,6 +1659,9 @@ final class HIDRemoteMonitor {
         }
         if pressed.contains(UInt16(0x3E)) || pressed.contains(UInt16(0x0C)) {
             onVoiceUsageDown?(profileID)
+        }
+        if released.contains(UInt16(0x3E)) || released.contains(UInt16(0x0C)) {
+            onVoiceUsageUp?(profileID)
         }
         activeUsages = usages
         onActiveButtons?(profileID, RemoteButton.buttons(for: usages))

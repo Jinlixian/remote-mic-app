@@ -8,7 +8,7 @@ struct ApplicationButtonBindingTests {
         frontmostBundleIdentifier: @escaping () -> String? = { nil }
     ) -> (AppSettings, UserDefaults, String) {
         let name = "SayAll.ApplicationButtons.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let defaults = TestUserDefaults(suiteName: name)!
         let settings = AppSettings(defaults: defaults)
         settings.customMappingEnabled = true
         settings.frontmostApplicationBundleIdentifier = frontmostBundleIdentifier
@@ -298,7 +298,7 @@ struct ApplicationButtonBindingTests {
 
     private func makeSettingsWithDecodedProfile(_ json: String) -> (AppSettings, UserDefaults, String) {
         let name = "SayAll.ApplicationButtons.Decoded.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let defaults = TestUserDefaults(suiteName: name)!
         defaults.set(Data(json.utf8), forKey: "customApplicationProfiles")
         return (AppSettings(defaults: defaults), defaults, name)
     }

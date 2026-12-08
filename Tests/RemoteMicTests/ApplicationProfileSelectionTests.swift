@@ -8,7 +8,7 @@ struct ApplicationProfileSelectionTests {
         frontmostBundleIdentifier: @escaping () -> String? = { nil }
     ) -> (AppSettings, UserDefaults, String) {
         let name = "SayAll.AppProfileSelection.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let defaults = TestUserDefaults(suiteName: name)!
         let settings = AppSettings(defaults: defaults)
         settings.customMappingEnabled = true
         settings.frontmostApplicationBundleIdentifier = frontmostBundleIdentifier
@@ -82,7 +82,7 @@ struct ApplicationProfileSelectionTests {
 
     @Test func profileReferencePersistsAndOldConfigurationDecodesWithoutIt() throws {
         let name = "SayAll.AppProfileSelection.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
+        let defaults = TestUserDefaults(suiteName: name)!
         defer { defaults.removePersistentDomain(forName: name) }
         let schemeID = UUID()
         let settings = AppSettings(defaults: defaults)

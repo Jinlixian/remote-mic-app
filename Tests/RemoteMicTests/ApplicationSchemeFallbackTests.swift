@@ -6,7 +6,7 @@ import Testing
 struct ApplicationSchemeFallbackTests {
     private func defaults() -> UserDefaults {
         let suite = "ApplicationSchemeFallbackTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = TestUserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return defaults
     }
@@ -83,7 +83,7 @@ struct ApplicationSchemeFallbackTests {
 
     @Test @MainActor func bridgeMaterializesLegacyAppsIntoHostSchemes() throws {
         let suite = "ApplicationSchemeFallbackTests.bridge.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(TestUserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
         settings.customMappingEnabled = true
@@ -126,7 +126,7 @@ struct ApplicationSchemeFallbackTests {
 
     @Test @MainActor func nonOwnerEditCopiesIntoSelfAndLeavesSourceIndependent() throws {
         let suite = "ApplicationSchemeFallbackTests.copy.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(TestUserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
         settings.customMappingEnabled = true
@@ -213,7 +213,7 @@ struct ApplicationSchemeFallbackTests {
 
     @Test @MainActor func ownerEditUpdatesOwnedSchemeAndReferencingAppsFollow() throws {
         let suite = "ApplicationSchemeFallbackTests.shared.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
+        let defaults = try #require(TestUserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let settings = AppSettings(defaults: defaults)
         settings.customMappingEnabled = true

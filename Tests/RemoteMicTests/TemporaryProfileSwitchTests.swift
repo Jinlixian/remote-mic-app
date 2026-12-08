@@ -6,7 +6,7 @@ import Testing
 struct TemporaryProfileSwitchTests {
     private func defaults(_ name: String = UUID().uuidString) -> UserDefaults {
         let suite = "TemporaryProfileSwitchTests.\(name)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = TestUserDefaults(suiteName: suite)!
         defaults.removePersistentDomain(forName: suite)
         return defaults
     }
