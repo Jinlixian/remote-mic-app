@@ -1585,6 +1585,10 @@ struct SettingsView: View {
         .onAppear {
             model.refreshRemoteDiscovery()
             model.refreshVoiceKeyCompatibilityWarning()
+            model.selectConnectedRemoteForConnectionPage()
+        }
+        .onChange(of: model.connectedRemoteProfileIDs) { _ in
+            model.selectConnectedRemoteForConnectionPage()
         }
     }
 

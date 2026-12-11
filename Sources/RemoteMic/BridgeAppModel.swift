@@ -1039,7 +1039,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self.stopPhoneVoice(source: source)
             }
 #if SAYALL_PHONE_POINTER_EVENTS
-            self.phonePointerInjector.releaseAll(reason: "nearby_remote_stop")
+            self.releasePhonePointer(reason: "nearby_remote_stop")
 #endif
             self.phoneRemoteServer.stop()
             self.watchBluetoothServer.stop()
@@ -1852,12 +1852,15 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             guard let self else { return .unavailable }
             let generation = self.nearbyRemoteLifecycle.generation
             guard self.nearbyRemoteLifecycle.acceptsEvents(generation: generation) else {
+                self.updatePhonePointerFeedback(for: event, result: .unavailable)
                 return .unavailable
             }
-            return self.phonePointerInjector.handle(event)
+            let result = self.phonePointerInjector.handle(event)
+            self.updatePhonePointerFeedback(for: event, result: result)
+            return result
         }
         phoneRemoteServer.onPointerReleaseAll = { [weak self] in
-            self?.phonePointerInjector.releaseAll(reason: "remote_session_closed")
+            self?.releasePhonePointer(reason: "remote_session_closed")
         }
 #endif
         phoneRemoteServer.onVoiceStartResult = { [weak self] completion in
@@ -2102,7 +2105,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 if event.name != NSWorkspace.didActivateApplicationNotification {
                     self.chromecastAppSwitcher.cancel(reason: "environment_changed")
 #if SAYALL_PHONE_POINTER_EVENTS
-                    self.phonePointerInjector.releaseAll(reason: "environment_changed")
+                    self.releasePhonePointer(reason: "environment_changed")
 #endif
                 } else {
                     // 选择框锁定的是打开时的前台 APP；前台一变就取消，
@@ -2126,7 +2129,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             self?.mousePointerMotion.stopAll(reason: "display_changed")
             self?.mouseCursorIndicator.hide(reason: "display_changed")
 #if SAYALL_PHONE_POINTER_EVENTS
-            self?.phonePointerInjector.releaseAll(reason: "display_changed")
+            self?.releasePhonePointer(reason: "display_changed")
 #endif
         }
 #if SAYALL_PHONE_POINTER_EVENTS
@@ -2135,7 +2138,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            self?.phonePointerInjector.releaseAll(reason: "app_hidden")
+            self?.releasePhonePointer(reason: "app_hidden")
         }
 #endif
         let version = Bundle.main.object(
@@ -2155,7 +2158,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         mousePointerMotion.stopAll(reason: "app_stop")
         mouseCursorIndicator.stop()
 #if SAYALL_PHONE_POINTER_EVENTS
-        phonePointerInjector.releaseAll(reason: "app_stop")
+        releasePhonePointer(reason: "app_stop")
 #endif
         // 退出、断连或映射关闭都必须抬起被按住的键，绝不让它在系统里留到下次启动。
         KeyboardHoldExecution.shared.end(reason: "app_stop")
@@ -2954,6 +2957,50 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             reason: reason
         )
     }
+
+#if SAYALL_PHONE_POINTER_EVENTS
+    /// 手机指针事件在指针串行队列上到达；光圈只能回主线程更新。
+    private func updatePhonePointerFeedback(
+        for event: PhonePointerEvent,
+        result: PhonePointerEventResult
+    ) {
+        guard result == .applied else {
+            hidePhonePointerFeedback(reason: "pointer_unavailable")
+            return
+        }
+        switch event {
+        case let .move(dx, dy):
+            let speed = min(72, max(2, hypot(dx, dy)))
+            let isPressed = phonePointerInjector.isPressed
+            DispatchQueue.main.async { [weak self] in
+                self?.siriRemoteCursorFeedback.showPhonePointer(
+                    speed: speed,
+                    isPressed: isPressed
+                )
+            }
+        case .button(.left, .press):
+            DispatchQueue.main.async { [weak self] in
+                self?.siriRemoteCursorFeedback.showPhonePointer(
+                    speed: 2,
+                    isPressed: true
+                )
+            }
+        case .button(.left, .release):
+            hidePhonePointerFeedback(reason: "pointer_release")
+        }
+    }
+
+    private func hidePhonePointerFeedback(reason: String) {
+        DispatchQueue.main.async { [weak self] in
+            self?.siriRemoteCursorFeedback.hidePhonePointer(reason: reason)
+        }
+    }
+
+    private func releasePhonePointer(reason: String) {
+        phonePointerInjector.releaseAll(reason: reason)
+        hidePhonePointerFeedback(reason: reason)
+    }
+#endif
 
     private func deliverNearbyRemoteEvent(
         onIgnored: @escaping () -> Void = {},
@@ -5554,8 +5601,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             guard let self, let monitor else {
                 return profileID.map { ($0, true) }
             }
-            let existingProfileID = profileID
-                ?? self.settings.profileID(forHIDFingerprint: fingerprint)
+            let existingProfileID = self.settings.hidRoutingProfileID(
+                reportedProfileID: profileID,
+                fingerprint: fingerprint
+            )
             let resolvedProfileID = existingProfileID
                 ?? self.settings.registerHIDRemote(fingerprint: fingerprint)
             if resolvedProfileID == self.settings.selectedRemoteProfileID,
@@ -6441,6 +6490,19 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             return
         }
         applyConnectedRemoteFallback(trigger: "connection")
+    }
+
+    /// 连接页只展示当前在线的设备。
+    ///
+    /// 选中的档案离线时，配图和三行状态必须回退到实际在线的那台；否则同一面板会出现
+    /// 「苹果遥控器卡片 + Chromecast 配图」。按键页有 5 秒重连窗口，连接页没有编辑上下文；
+    /// 但页面出现或连接状态变化时，仍要尊重用户当前会话的手动选择和待重连窗口。
+    func selectConnectedRemoteForConnectionPage() {
+        guard !remoteSelectionWasManual, !isWaitingForPreviousRemote else { return }
+        if let selectedID = settings.selectedRemoteProfileID, isRemoteConnected(selectedID) {
+            return
+        }
+        applyConnectedRemoteFallback(trigger: "connection_page")
     }
 
     /// 以「上次选中的那台」为起点安排一次重连窗口。
@@ -9660,6 +9722,36 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
             isAudioOutputReady = true
         }
         connectionStatus = LocalizedMessage(isConnected ? "common.status.connected" : "connection.history.empty")
+        voiceShortcutStatus = LocalizedMessage("connection.history.voice_key_ready")
+    }
+
+    /// 连接页配图回归夹具：在线苹果遥控器 + 离线的 Chromecast 选中项。
+    /// 修复前连接页会显示苹果卡片配 Chromecast 图片；修复后页面回退到在线苹果遥控器。
+    func configureConnectionPageOfflineSelectionForSettingsScreenshot() {
+        guard ProcessInfo.processInfo.environment["REMOTE_MIC_SETTINGS_SCREENSHOT_DIR"] != nil else { return }
+        let apple = settings.registerAppleSiriRemote(fingerprint: "settings-connection-page-apple")
+        settings.updateRemoteProfileModel(apple, model: .appleSiriRemoteA2854)
+        let chromecast = settings.registerChromecastRemote()
+        remoteSystemDeviceNames = [
+            apple: "TEST-SERIAL-0001",
+            chromecast: settings.applicationLanguage == .english
+                ? "Chromecast Voice Remote"
+                : "Chromecast 语音遥控器",
+        ]
+        remoteBatteryLevels = [apple: 98]
+        remotePowerStates = [apple: .onBattery]
+        connectedRemoteProfileIDs = [apple]
+        connectedAppleRemoteProfileIDs = [apple]
+        screenshotCardStatuses = [apple: .connected]
+        screenshotSiriActivationNeeded = false
+        settings.siriRemoteEnabled = true
+        settings.selectRemoteProfile(chromecast)
+        isConnected = true
+        settings.selectedAudioDeviceUID = "screenshot-output"
+        audioDevices = [AudioDeviceInfo(id: 0, uid: "screenshot-output", name: "SayAll")]
+        audioStatus = LocalizedMessage("audio.output.current_format", arguments: ["SayAll"])
+        isAudioOutputReady = true
+        connectionStatus = LocalizedMessage("connection.status.apple_remote_connected")
         voiceShortcutStatus = LocalizedMessage("connection.history.voice_key_ready")
     }
 
