@@ -34,9 +34,14 @@ struct CompleteConfigurationBackupTests {
         ) == .wrote)
         let app = try #require(source.customApplicationProfile(id: appID))
         source.gainDB = 17
-        source.setOnboardingVoiceTool(.weixin)
-        source.localTranscriptHistoryEnabled = false
+        source.setOnboardingVoiceTool(.other)
+        source.localTranscriptHistoryEnabled = true
         source.localOriginalAudioRecordingEnabled = true
+        source.addAllowedTranscriptApplications([
+            " com.example.unused ",
+            "com.example.unused",
+            "",
+        ])
         source.siriRemoteScrollArrowReversed = true
         source.siriRemoteCursorFeedbackVisible = false
         source.mouseCursorIndicatorEnabled = false
@@ -58,9 +63,10 @@ struct CompleteConfigurationBackupTests {
         #expect(destination.unifiedBaseBindings == source.unifiedBaseBindings)
         #expect(destination.customApplicationProfiles == [app])
         #expect(destination.gainDB == 17)
-        #expect(destination.onboardingVoiceTool == .weixin)
-        #expect(!destination.localTranscriptHistoryEnabled)
+        #expect(destination.onboardingVoiceTool == .other)
+        #expect(destination.localTranscriptHistoryEnabled)
         #expect(destination.localOriginalAudioRecordingEnabled)
+        #expect(destination.localTranscriptAllowedBundleIdentifiers == ["com.example.unused"])
         #expect(destination.siriRemoteScrollArrowReversed)
         #expect(!destination.siriRemoteCursorFeedbackVisible)
         #expect(!destination.mouseCursorIndicatorEnabled)
