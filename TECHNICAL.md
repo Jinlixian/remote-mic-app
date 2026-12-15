@@ -156,6 +156,8 @@ SAYALL_PRIVATE_PLATFORM_MODE=public ./scripts/package-local-test-app.sh
 
 设置 `SAYALL_LOCAL_DEFER_LAUNCH=1` 可只构建安装。CI 在独立目标目录执行同一入口，再启动本次产物并检查对应进程；该检查仅覆盖启动，遥控器和真实语音链路继续执行硬件验收。
 
+`build-app.sh` 和 `notarize-release.sh` 共用 `scripts/swiftpm-cache-root.sh`：SwiftPM 依赖缓存（克隆的包仓库与 Sparkle 等 binary artifact）默认落在 `~/Library/Caches/SayAll/swiftpm/<架构>-<资源配置>`，不按版本号分目录，因此升级版本后不会重新克隆和下载构件；scratch 仍按版本和 Build 隔离，构建路径泄漏约束不变。需要换位置或指向共享缓存时设置 `SAYALL_SWIFTPM_CACHE_ROOT`，单次覆盖仍用 `REMOTE_MIC_BUILD_CACHE_PATH`。
+
 ## 发布产物
 
 完整发布构建：
