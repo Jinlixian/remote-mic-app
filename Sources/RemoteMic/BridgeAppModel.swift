@@ -825,6 +825,21 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     private var macMicrophoneMonitoredGesture: VoiceGestureMode?
     private let macMicrophoneCapture = MacMicrophoneCapture()
     private let macMicrophoneHotKey = MacMicrophoneShortcut()
+    /// 助手模式的输入条与执行器。输入条只在语音键角色为助手时出现。
+    private var assistantSessionRole: VoiceKeyRole?
+    /// 只对下一次按压生效的临时覆盖，说完即清空。
+    private var assistantRoleOverride: VoiceKeyRole?
+    private lazy var assistantCommandBar: AssistantCommandBarController = {
+        let bar = AssistantCommandBarController()
+        bar.text = { [weak self] key in
+            guard let self else { return key }
+            return LocalizationStore(settings: self.settings).text(key)
+        }
+        bar.onFinalText = { [weak self] value in
+            self?.runAssistantCommand(value)
+        }
+        return bar
+    }()
     private var macMicrophoneShortcutSubscription: AnyCancellable?
     private var macMicrophoneDrainCompletion: ((Bool) -> Void)?
     private lazy var macMicrophoneSession: MacMicrophoneSessionController = {
@@ -848,7 +863,10 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
                 self.macMicrophoneDrainCompletion = completion
                 self.stopPhoneVoice(source: .macMicrophone)
             },
-            finish: { [weak self] in self?.releaseVirtualAudioOutputIfUnused(reason: "mac_microphone_stopped") }
+            finish: { [weak self] in
+                self?.assistantFinishIfNeeded()
+                self?.releaseVirtualAudioOutputIfUnused(reason: "mac_microphone_stopped")
+            }
         )
         session.onStateChange = { [weak self, weak session] state in
             guard let self, let session else { return }
@@ -10834,6 +10852,121 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
     }
 
     @discardableResult
+    // MARK: - 语音键角色：AI 助手
+
+    /// 语音键按下、第一段音频之前：把输入条抢到前台，让语音工具把字打进来。
+    private func assistantBeginIfNeeded() {
+        guard assistantSessionRole == nil else { return }
+        let role = assistantRoleForSession()
+        assistantSessionRole = role
+        guard role == .assistant else {
+            AppLogger.shared.write("VOICE KEY ROLE resolved role=dictation")
+            return
+        }
+        assistantCommandBar.beginListening()
+        AppLogger.shared.write("VOICE KEY ROLE resolved role=assistant bar=opened")
+    }
+
+    /// 有可编辑焦点就是输入法，没有就是助手；临时覆盖优先，用完即清。
+    private func assistantRoleForSession() -> VoiceKeyRole {
+        if let override = assistantRoleOverride {
+            assistantRoleOverride = nil
+            return override
+        }
+        return EditableFocusProbe.hasEditableFocus() ? .dictation : .assistant
+    }
+
+    /// 音频结束：等文字稳定后执行。只对本次会话开始时是助手的情况生效，
+    /// 中途切换角色不会改变正在进行的这一句。
+    private func assistantFinishIfNeeded() {
+        guard let role = assistantSessionRole else { return }
+        assistantSessionRole = nil
+        guard role == .assistant else { return }
+        assistantCommandBar.finishListening()
+        AppLogger.shared.write("ASSISTANT bar phase=closed")
+    }
+
+    /// 执行一条助手指令。认不出的句子不猜，原样回显并放进剪贴板。
+    private func runAssistantCommand(_ raw: String) {
+        let localization = LocalizationStore(settings: settings)
+        let intent = AssistantIntentResolver.resolve(raw)
+        AppLogger.shared.write("ASSISTANT command phase=resolved kind=\(Self.assistantIntentKind(intent))")
+        switch intent {
+        case .cancel:
+            assistantCommandBar.showResult(
+                message: localization.text("assistant.result.cancelled"),
+                succeeded: true
+            )
+        case let .unrecognized(value):
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString(value, forType: .string)
+            assistantCommandBar.showResult(
+                message: String(
+                    format: localization.text("assistant.result.unrecognized"),
+                    locale: localization.locale,
+                    arguments: [value]
+                ),
+                succeeded: false
+            )
+        default:
+            let startedAt = Date()
+            AssistantIntentExecutor(localization: localization).execute(intent) { [weak self] outcome in
+                guard let self else { return }
+                self.assistantCommandBar.showResult(message: outcome.message, succeeded: outcome.succeeded)
+                AppLogger.shared.write(
+                    "ASSISTANT command phase=completed result=\(outcome.succeeded ? "success" : "failure") " +
+                        "elapsed_ms=\(Int(Date().timeIntervalSince(startedAt) * 1000))"
+                )
+            }
+        }
+    }
+
+    /// 只记录意图分类，不记录用户说了什么。
+    private static func assistantIntentKind(_ intent: AssistantIntent) -> String {
+        switch intent {
+        case .wakeScreen: return "wake_screen"
+        case .sleepDisplay: return "sleep_display"
+        case .lockScreen: return "lock_screen"
+        case .sleepMac: return "sleep_mac"
+        case .setMute: return "set_mute"
+        case .adjustVolume: return "adjust_volume"
+        case .toggleDarkMode: return "toggle_dark_mode"
+        case .screenshot: return "screenshot"
+        case .showDesktop: return "show_desktop"
+        case .missionControl: return "mission_control"
+        case .appSwitcher: return "app_switcher"
+        case .closeWindow: return "close_window"
+        case .minimizeWindow: return "minimize_window"
+        case .quitFrontApp: return "quit_front_app"
+        case .emptyTrash: return "empty_trash"
+        case .cleanJunk: return "clean_junk"
+        case .openApplication: return "open_application"
+        case .search: return "search"
+        case .openWebsite: return "open_website"
+        case .typeText: return "type_text"
+        case .answer: return "answer"
+        case .delegate: return "delegate"
+        case .cancel: return "cancel"
+        case .unrecognized: return "unrecognized"
+        }
+    }
+
+    @discardableResult
+    private func toggleVoiceKeyRole(source: String) -> Bool {
+        let current = assistantSessionRole ?? (EditableFocusProbe.hasEditableFocus() ? .dictation : .assistant)
+        let next = current.toggled
+        assistantRoleOverride = next
+        let localization = LocalizationStore(settings: settings)
+        assistantCommandBar.flash(String(
+            format: localization.text("assistant.role.overridden"),
+            locale: localization.locale,
+            arguments: [localization.text(next.localizationKey)]
+        ))
+        AppLogger.shared.write("VOICE KEY ROLE overridden role=\(next.rawValue) source=\(source)")
+        return true
+    }
+
     private func performInternalAction(_ action: ButtonAction, source: String = "host_action") -> Bool {
         if action == .openCommonPhrases {
             cancelPendingCommonPhraseButtonActions()
@@ -10841,6 +10974,9 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         }
         if action == .temporaryProfileSwitch {
             return presentTemporaryProfilePicker(source: source)
+        }
+        if action == .toggleVoiceKeyRole {
+            return toggleVoiceKeyRole(source: source)
         }
         guard action == .toggleLongRecording else { return false }
         guard action.isEnabled(
@@ -11988,6 +12124,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
 
     private func beginVoiceSessionIfNeeded(audioDiagnosticOperationID: UInt64? = nil) {
         guard !isStreaming else { return }
+        assistantBeginIfNeeded()
         // 系统禁用 event tap 后的恢复只在新的语音会话开始时重试一次，
         // 避免在输入投递路径上原地重启用引发超时循环。
         hidEventSuppressor.reenableAfterSystemDisable()
@@ -12097,6 +12234,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         if sessionID != nil {
             recordingAssetCoordinator.finish(endedAt: endedAt)
         }
+        assistantFinishIfNeeded()
         // 会话因别的原因结束（用户关闭语音、切换输入源）时，必须让 Chromecast 包内的
         // latched 状态同步清空；否则下一次点按会被误判成「结束」而不是「开始」。
         chromecastFeature.notifyHostVoiceSessionEnded()
@@ -12141,6 +12279,7 @@ final class BridgeAppModel: NSObject, ObservableObject, XiaomiBluetoothBridgeDel
         audioDiagnostic: ATVVAudioDiagnostics? = nil,
         failureSink: ((VoiceKeyPressFailure) -> Void)? = nil
     ) -> Bool {
+        if streaming { assistantBeginIfNeeded() }
         let keyDiagnostic = audioDiagnostic ?? (streaming ? nil : heldSoftwareVoiceKeyDiagnostic)
         let edge = streaming ? "down" : "up"
         let mode = streaming

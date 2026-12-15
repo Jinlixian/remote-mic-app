@@ -852,7 +852,7 @@ enum KeyboardInjector {
             break
         case .openCustomApplication:
             break
-        case .toggleLongRecording, .openCommonPhrases, .temporaryProfileSwitch:
+        case .toggleLongRecording, .openCommonPhrases, .temporaryProfileSwitch, .toggleVoiceKeyRole:
             break
         case .openRemoteMic, .openCodex, .openWorkBuddy, .openClaude, .openCmux, .openWeChat, .openCursor, .openXcode,
              .openSlack, .openWeCom, .openNeteaseMusic, .openChrome, .openSafari, .openZed, .openDimAgent:

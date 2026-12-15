@@ -1785,3 +1785,49 @@
 "voice_silence_notice.title" = "Still recording";
 
 "voice_silence_notice.text" = "No sound for %d seconds. Press the voice key once to stop.";
+
+/* Voice key role and AI assistant */
+"voice_key.role.assistant" = "AI Assistant";
+"voice_key.role.dictation" = "Dictation";
+"action.toggle_voice_key_role" = "Switch Voice Key Role";
+"assistant.bar.placeholder" = "Tell me what to do";
+"assistant.bar.listening" = "Listening…";
+"assistant.bar.running" = "Working…";
+"assistant.bar.empty" = "Nothing was heard";
+"assistant.result.cancelled" = "Cancelled";
+"assistant.result.unrecognized" = "Didn't catch that: %1$@. Copied to the clipboard.";
+"assistant.result.failed" = "Couldn't finish that";
+"assistant.result.permission_denied" = "Accessibility permission is missing";
+"assistant.result.unknown_value" = "Not available on this Mac right now";
+"assistant.result.wake_screen" = "Screen is on";
+"assistant.result.sleep_display" = "Display is off";
+"assistant.result.lock_screen" = "Locked";
+"assistant.result.sleep_mac" = "Going to sleep";
+"assistant.result.mute" = "Muted";
+"assistant.result.unmute" = "Unmuted";
+"assistant.result.volume" = "Volume %1$d";
+"assistant.result.dark_mode_on" = "Dark mode on";
+"assistant.result.dark_mode_off" = "Light mode on";
+"assistant.result.screenshot" = "Screenshot taken";
+"assistant.result.show_desktop" = "Desktop shown";
+"assistant.result.mission_control" = "Mission Control opened";
+"assistant.result.app_switcher" = "App switcher opened";
+"assistant.result.close_window" = "Window closed";
+"assistant.result.minimize_window" = "Minimized";
+"assistant.result.quit_front_app" = "Front app quit";
+"assistant.result.empty_trash" = "Trash emptied";
+"assistant.result.cleaned" = "Freed %1$@ (%2$d items)";
+"assistant.result.nothing_to_clean" = "Nothing to clean up";
+"assistant.result.open_application" = "Opened %1$@";
+"assistant.result.application_missing" = "Couldn't find %1$@";
+"assistant.result.open_url" = "Opened %1$@";
+"assistant.result.typed" = "Typed it out";
+"assistant.result.battery" = "Battery %1$@";
+"assistant.result.disk_space" = "%1$@ free";
+"assistant.result.frontmost_app" = "You're using %1$@";
+
+"assistant.role.overridden" = "Voice key: %1$@ (next time only)";
+"assistant.result.agent_missing" = "%1$@ command line is not installed";
+"assistant.result.agent_failed" = "%1$@ returned nothing";
+"assistant.result.agent_reply" = "%1$@: %2$@";
+"assistant.result.agent_error" = "%1$@ failed: %2$@";

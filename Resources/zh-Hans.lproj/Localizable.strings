@@ -1784,3 +1784,49 @@
 "voice_silence_notice.title" = "还在录音";
 
 "voice_silence_notice.text" = "已经 %d 秒没有声音。按一次语音键结束。";
+
+/* 语音键角色与 AI 助手 */
+"voice_key.role.assistant" = "AI 助手";
+"voice_key.role.dictation" = "输入法";
+"action.toggle_voice_key_role" = "切换语音键状态";
+"assistant.bar.placeholder" = "说出你要我做的事";
+"assistant.bar.listening" = "正在听…";
+"assistant.bar.running" = "正在执行…";
+"assistant.bar.empty" = "没听到内容";
+"assistant.result.cancelled" = "好，取消了";
+"assistant.result.unrecognized" = "没听懂：%1$@。已经放到剪贴板。";
+"assistant.result.failed" = "没能完成";
+"assistant.result.permission_denied" = "缺少辅助功能权限，先去设置里打开";
+"assistant.result.unknown_value" = "这台电脑现在查不到";
+"assistant.result.wake_screen" = "屏幕已经亮了";
+"assistant.result.sleep_display" = "屏幕已关闭";
+"assistant.result.lock_screen" = "已经锁屏";
+"assistant.result.sleep_mac" = "正在进入睡眠";
+"assistant.result.mute" = "已静音";
+"assistant.result.unmute" = "已取消静音";
+"assistant.result.volume" = "音量 %1$d";
+"assistant.result.dark_mode_on" = "已切到深色模式";
+"assistant.result.dark_mode_off" = "已切到浅色模式";
+"assistant.result.screenshot" = "已截屏";
+"assistant.result.show_desktop" = "已显示桌面";
+"assistant.result.mission_control" = "已打开调度中心";
+"assistant.result.app_switcher" = "已打开切换器";
+"assistant.result.close_window" = "已关闭窗口";
+"assistant.result.minimize_window" = "已最小化";
+"assistant.result.quit_front_app" = "已退出前台应用";
+"assistant.result.empty_trash" = "废纸篓已清空";
+"assistant.result.cleaned" = "已清理 %1$@（%2$d 项）";
+"assistant.result.nothing_to_clean" = "没有可以清理的东西";
+"assistant.result.open_application" = "已打开 %1$@";
+"assistant.result.application_missing" = "没找到 %1$@";
+"assistant.result.open_url" = "已打开 %1$@";
+"assistant.result.typed" = "已打出来";
+"assistant.result.battery" = "电量 %1$@";
+"assistant.result.disk_space" = "还剩 %1$@";
+"assistant.result.frontmost_app" = "现在用的是 %1$@";
+
+"assistant.role.overridden" = "语音键：%1$@（只这一次）";
+"assistant.result.agent_missing" = "没装 %1$@ 的命令行";
+"assistant.result.agent_failed" = "%1$@ 没有返回内容";
+"assistant.result.agent_reply" = "%1$@：%2$@";
+"assistant.result.agent_error" = "%1$@ 没办成：%2$@";
