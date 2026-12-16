@@ -4,6 +4,7 @@
 .build-app-*/
 dist/
 .swiftpm/
+.swiftpm-cache/
 *.xcuserstate
 .DS_Store
 .codex-screenshots/
